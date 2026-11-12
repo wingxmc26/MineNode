@@ -189,8 +189,8 @@ DEFAULT_FEATURE_LIMIT=5
 
 # Firebase Public Configuration
 VITE_FIREBASE_API_KEY=AIzaSyD-CPX3R-MmTE9_qJn3hzgd6XVckHy_BRw
-VITE_FIREBASE_AUTH_DOMAIN=minecraft-bot-hosting.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=minecraft-bot-hosting`}
+VITE_FIREBASE_AUTH_DOMAIN=minenode-a6937.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=minenode-a6937`}
         </div>
       </section>
 

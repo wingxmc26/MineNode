@@ -1513,8 +1513,17 @@ async function startServer() {
     console.log('[Server] Running in DEVELOPMENT mode.');
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    if (!fs.existsSync(distPath)) {
-      console.log('[Server] Production "dist" folder not found. Starting automatic build...');
+    // A leftover build made with a different Firebase project would send logins to the wrong project
+    // ("incorrect aud claim"), so rebuild when the bundle does not contain the configured project id.
+    const builtForCurrentFirebase = () => {
+      try {
+        const projectId = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8')).projectId;
+        const assets = path.join(distPath, 'assets');
+        return !projectId || fs.readdirSync(assets).filter((f) => f.endsWith('.js')).some((f) => fs.readFileSync(path.join(assets, f), 'utf8').includes(projectId));
+      } catch { return true; }
+    };
+    if (!fs.existsSync(distPath) || !builtForCurrentFirebase()) {
+      console.log('[Server] Production "dist" folder missing or built for another Firebase project. Starting automatic build...');
       try {
         execSync('npm run build', { stdio: 'inherit', cwd: __dirname });
         console.log('[Server] Build completed successfully.');
