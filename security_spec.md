@@ -80,3 +80,10 @@ All Firestore writes go through the MineNode server (Admin SDK); client rules ar
 - **Feature sandbox**: worker thread + null-prototype VM context, code generation disabled, string-only bridge, per-callback timeouts, watchdog, chat rate limit. Regression tests live in `server/__tests__`.
 - **Admin safety**: the primary admin (verified `ADMIN_EMAIL`) cannot be demoted, suspended or deleted; admins cannot demote/suspend/delete themselves; suspension disables the Firebase account, revokes sessions and stops running bots.
 - **Rate limits** on API, bot start/stop, chat, movement and uploads.
+
+## Additions: dashboard release
+- `botStats` and `supportRequests` collections are server-only (client rules deny all access).
+- Discord webhook URLs are validated against a fixed host allow-list (discord.com, discordapp.com, canary/ptb), stored AES-256-GCM encrypted in `botSecrets`, never returned by the API and never logged. Outgoing messages set `allowed_mentions.parse = []`. Test messages are rate limited (6/min per user).
+- `POST /api/bots/bulk`, `/api/profiles/:id/duplicate`, `/api/bots/:id/stats` and `/api/fleet/stats` enforce ownership; bulk actions only touch the caller's own bots.
+- Admin settings (announcement, maintenance, support email) are validated by a strict sanitizer; wrong types are rejected instead of ignored.
+- Support requests: max 3 open per user, bounded message length, requested limit capped at 100; only admins can resolve them.

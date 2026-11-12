@@ -9,6 +9,7 @@ import {
   PlayerInfo,
   InventoryItem,
   CustomFeature,
+  BotStatsSummary,
 } from '../types.js';
 
 type Result = { success: boolean; message: string };
@@ -35,6 +36,12 @@ interface BotContextType {
   syncPackets: (profileId: string) => Promise<Result>;
   refreshProfiles: () => Promise<void>;
   refreshFeatures: () => Promise<void>;
+  /** Availability numbers per bot (24h ribbon, counters). Refreshed every minute. */
+  fleetStats: Record<string, BotStatsSummary>;
+  refreshFleetStats: () => Promise<void>;
+  duplicateProfile: (id: string) => Promise<string>;
+  /** Start or stop all bots (or a subset). Resolves with one result per bot. */
+  bulkAction: (action: 'start' | 'stop', ids?: string[]) => Promise<{ success: boolean; message: string; results: Array<{ id: string; ok: boolean; message?: string }> }>;
   consoleLogs: Record<string, ConsoleLogMessage[]>;
   chatMessages: Record<string, ChatMessage[]>;
   onlinePlayers: Record<string, PlayerInfo[]>;
@@ -54,6 +61,7 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
   const [chatMessages, setChatMessages] = useState<Record<string, ChatMessage[]>>({});
   const [onlinePlayers, setOnlinePlayers] = useState<Record<string, PlayerInfo[]>>({});
   const [features, setFeatures] = useState<CustomFeature[]>([]);
+  const [fleetStats, setFleetStats] = useState<Record<string, BotStatsSummary>>({});
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const selectedRef = useRef<string | null>(null);
@@ -167,6 +175,22 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, [currentUser?.uid, refreshFeatures]);
 
+  // ---- Availability stats (24h ribbon etc.) ------------------------------------------------------
+  const refreshFleetStats = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const { res, data } = await json('/api/fleet/stats', 'GET');
+      if (res.ok && data && typeof data === 'object') setFleetStats(data as Record<string, BotStatsSummary>);
+    } catch { /* keep the previous numbers */ }
+  }, [currentUser, json]);
+
+  useEffect(() => {
+    if (!currentUser) { setFleetStats({}); return; }
+    void refreshFleetStats();
+    const t = setInterval(() => { void refreshFleetStats(); }, 60_000);
+    return () => clearInterval(t);
+  }, [currentUser?.uid, refreshFleetStats]);
+
   // ---- Live status: MERGE, never replace (the socket carries the detailed state) --------------
   useEffect(() => {
     if (!currentUser) return;
@@ -213,6 +237,24 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) throw new Error(out.error || 'Failed to save bot profile');
     setProfiles(prev => prev.map(p => (p.id === updated.id ? out.profile : p)));
     return { restartRequired: !!out.restartRequired };
+  };
+
+  const duplicateProfile = async (id: string): Promise<string> => {
+    const { res, data } = await json(`/api/profiles/${id}/duplicate`, 'POST', {});
+    if (!res.ok) throw new Error(data.error || 'Failed to duplicate bot');
+    setProfiles(prev => [...prev.filter(p => p.id !== data.id), data.profile]);
+    return data.id as string;
+  };
+
+  const bulkAction: BotContextType['bulkAction'] = async (action, ids) => {
+    try {
+      const { res, data } = await json('/api/bots/bulk', 'POST', { action, ids });
+      if (!res.ok) return { success: false, message: data.error || 'Request failed', results: [] };
+      void refreshAccount();
+      return { success: true, message: 'OK', results: data.results || [] };
+    } catch (e: any) {
+      return { success: false, message: e?.message || 'Request failed', results: [] };
+    }
   };
 
   const deleteProfile = async (id: string): Promise<void> => {
@@ -288,7 +330,7 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
         createProfile, updateProfile, deleteProfile,
         startBot, stopBot, restartBot, sendChat, sendLoginNow, sendMovement, stopMovement,
         clearConsole, getInventory, updateBotAutomation, syncPackets,
-        refreshProfiles, refreshFeatures,
+        refreshProfiles, refreshFeatures, fleetStats, refreshFleetStats, duplicateProfile, bulkAction,
         consoleLogs, chatMessages, onlinePlayers, features, activeBotsCount,
       }}
     >

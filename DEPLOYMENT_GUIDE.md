@@ -66,6 +66,9 @@ Railway is ideal for persistent workers and doesn't sleep on paid plans.
 | `VITE_FIREBASE_PROJECT_ID` | Your Firebase Project ID | *From config* |
 | `DEFAULT_BOT_LIMIT` | Max bots per user | `3` |
 | `DEFAULT_FEATURE_LIMIT` | Max features per user | `5` |
+| `ADMIN_EMAIL` | Primary administrator (must be a verified email) | `wingxmc26@gmail.com` |
+| `SUPPORT_EMAIL` | Contact address shown in the app's support dialog | `ADMIN_EMAIL` |
+| `STATS_HEARTBEAT_SEC` | How often uptime stats of running bots are saved | `600` |
 
 ---
 
@@ -79,3 +82,11 @@ Without a Service Account key the server cannot start in production mode: every 
 - **Features** run in isolated worker threads (one per feature per bot). Budget roughly 15-30 MB RAM per running feature.
 - **Admin console -> User Management**: search/filter users, create accounts, edit role/limits, suspend with a reason, sign users out everywhere, send password-reset links, mark emails verified, stop a user's bots, bulk actions, CSV export and deletion (removes the user's bots, features and secrets).
 - Install with `npm install` (tsx is a runtime dependency, so `NODE_ENV=production` installs work). Run tests with `npm test`.
+
+## Dashboard and platform features
+- **Redesigned dashboard**: sidebar shell, fleet summary with 24h availability ribbon, search/filter/sort, list or grid view, activity feed, setup checklist, command palette (Ctrl/Cmd+K) and a per-bot drawer (Overview, Settings, Schedule, Alerts).
+- **Schedules**: weekly run windows per bot (overnight windows and time zones supported). The scheduler starts/stops bots at window edges; a manual stop inside a window is respected until the next window. Bots outside their window are not auto-recovered on boot.
+- **Discord alerts**: per-bot webhook (fixed Discord host allow-list, stored encrypted, never returned to the browser). Events: online, offline, kicked, error. Messages are throttled and cannot ping anyone.
+- **Availability stats**: stored in the `botStats` collection (14 days of sessions, kicks, errors, reconnects). Server-only, see `firestore.rules`.
+- **Support requests**: users ask for more bot/feature slots or help; admins approve (optionally with a different value) or decline in Admin, Support. Stored in `supportRequests` (server-only). Contact address: `SUPPORT_EMAIL`.
+- **Maintenance mode and announcement banner**: set in Admin, Platform. Maintenance blocks starting and restarting bots (running bots are not touched).

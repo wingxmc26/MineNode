@@ -12,12 +12,17 @@ import {
   fbUpdateProfile,
   FirebaseUser,
 } from '../firebase.js';
-import { UserAccount } from '../types.js';
+import { UserAccount, PublicSettings } from '../types.js';
 
-interface PublicSettings {
-  allowRegistrations: boolean;
-  allowPublicSubmissions: boolean;
-}
+/** Shown until the server answers, and whenever it can't be reached. */
+export const FALLBACK_SUPPORT_EMAIL = 'wingxmc26@gmail.com';
+const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
+  allowRegistrations: true,
+  allowPublicSubmissions: true,
+  supportEmail: FALLBACK_SUPPORT_EMAIL,
+  announcement: null,
+  maintenance: { enabled: false, message: '' },
+};
 
 interface AuthContextType {
   currentUser: FirebaseUser | null;
@@ -45,7 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<UserAccount | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [publicSettings, setPublicSettings] = useState<PublicSettings>({ allowRegistrations: true, allowPublicSubmissions: true });
+  const [publicSettings, setPublicSettings] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const userRef = useRef<FirebaseUser | null>(null);
 
   const getToken = useCallback(async (): Promise<string | null> => {
@@ -108,8 +113,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authFetch]);
 
+  // Announcements and maintenance mode can change while someone is looking at the page.
   useEffect(() => {
-    fetch('/api/settings/public').then(r => r.ok ? r.json() : null).then(s => s && setPublicSettings(s)).catch(() => {});
+    const load = () => {
+      fetch('/api/settings/public')
+        .then(r => (r.ok ? r.json() : null))
+        .then(s => s && setPublicSettings({ ...DEFAULT_PUBLIC_SETTINGS, ...s, supportEmail: s.supportEmail || FALLBACK_SUPPORT_EMAIL }))
+        .catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
   }, []);
 
   useEffect(() => {

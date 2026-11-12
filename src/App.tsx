@@ -10,7 +10,9 @@ import { BotControlPanel } from './pages/BotControlPanel.js';
 import { FeaturesPage } from './pages/FeaturesPage.js';
 import { AdminDashboard } from './pages/AdminDashboard.js';
 import { DocumentationPage } from './pages/DocumentationPage.js';
-import { MobileBottomNav } from './components/MobileBottomNav.js';
+import { ToastProvider } from './context/ToastContext.js';
+import { UIProvider } from './context/UIContext.js';
+import { AppShell } from './components/shell/AppShell.js';
 
 const TABS = ['landing', 'login', 'register', 'dashboard', 'control-panel', 'features', 'admin', 'docs'] as const;
 type Tab = (typeof TABS)[number];
@@ -23,9 +25,8 @@ const readHash = (): Tab => {
 };
 
 function MainApp() {
-  const { currentUser, loading, account, isAdmin, resendVerification } = useAuth();
+  const { currentUser, loading, account, isAdmin } = useAuth();
   const [requestedTab, setRequestedTab] = useState<Tab>(readHash);
-  const [verifyNote, setVerifyNote] = useState<string | null>(null);
 
   // Hash routing: back/forward buttons and deep links work.
   useEffect(() => {
@@ -57,48 +58,41 @@ function MainApp() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0c0d0e] flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center bg-ground" role="status" aria-live="polite">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs text-neutral-400">Loading MineNode...</span>
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-go border-t-transparent" />
+          <span className="text-[13px] text-ink-3">Loading MineNode</span>
         </div>
       </div>
     );
   }
 
-  const unverified = !!currentUser && !!account && account.emailVerified === false;
+  const pages = (
+    <>
+      {currentTab === 'landing' && <LandingPage setCurrentTab={setCurrentTab} />}
+      {currentTab === 'login' && <LoginPage setCurrentTab={setCurrentTab} />}
+      {currentTab === 'register' && <RegisterPage setCurrentTab={setCurrentTab} />}
+      {currentTab === 'dashboard' && <DashboardPage setCurrentTab={setCurrentTab} />}
+      {currentTab === 'control-panel' && <BotControlPanel setCurrentTab={setCurrentTab} />}
+      {currentTab === 'features' && <FeaturesPage setCurrentTab={setCurrentTab} />}
+      {currentTab === 'admin' && <AdminDashboard />}
+      {currentTab === 'docs' && <DocumentationPage />}
+    </>
+  );
+
+  // Signed in: the app shell (sidebar, search, banners). Signed out: the public site with its own navbar.
+  if (currentUser) {
+    return (
+      <AppShell currentTab={currentTab} setCurrentTab={setCurrentTab}>
+        {pages}
+      </AppShell>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[#0c0d0e] text-neutral-100 flex flex-col font-sans max-w-full overflow-x-hidden">
+    <div className="flex min-h-screen max-w-full flex-col overflow-x-hidden bg-ground font-sans text-ink">
       <Navbar currentTab={currentTab} setCurrentTab={setCurrentTab} />
-
-      {unverified && (
-        <div className="bg-amber-500/10 border-b border-amber-500/20 text-amber-200 text-xs px-4 py-2 flex flex-wrap items-center justify-center gap-3">
-          <span>{verifyNote || 'Please verify your email address. Check your inbox for the verification link.'}</span>
-          <button
-            className="underline hover:text-white cursor-pointer"
-            onClick={async () => {
-              try { await resendVerification(); setVerifyNote('Verification email sent.'); }
-              catch { setVerifyNote('Could not send the email right now. Try again in a few minutes.'); }
-            }}
-          >
-            Resend email
-          </button>
-        </div>
-      )}
-
-      <main className={`flex-1 max-w-full overflow-x-hidden ${currentUser ? 'pb-20 md:pb-6' : ''}`}>
-        {currentTab === 'landing' && <LandingPage setCurrentTab={setCurrentTab} />}
-        {currentTab === 'login' && <LoginPage setCurrentTab={setCurrentTab} />}
-        {currentTab === 'register' && <RegisterPage setCurrentTab={setCurrentTab} />}
-        {currentTab === 'dashboard' && <DashboardPage setCurrentTab={setCurrentTab} />}
-        {currentTab === 'control-panel' && <BotControlPanel setCurrentTab={setCurrentTab} />}
-        {currentTab === 'features' && <FeaturesPage setCurrentTab={setCurrentTab} />}
-        {currentTab === 'admin' && <AdminDashboard />}
-        {currentTab === 'docs' && <DocumentationPage />}
-      </main>
-
-      <MobileBottomNav currentTab={currentTab} setCurrentTab={setCurrentTab} />
+      <main className="max-w-full flex-1 overflow-x-hidden">{pages}</main>
     </div>
   );
 }
@@ -106,9 +100,13 @@ function MainApp() {
 export default function App() {
   return (
     <AuthProvider>
-      <BotProvider>
-        <MainApp />
-      </BotProvider>
+      <ToastProvider>
+        <UIProvider>
+          <BotProvider>
+            <MainApp />
+          </BotProvider>
+        </UIProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 }

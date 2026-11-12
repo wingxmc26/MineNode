@@ -8,7 +8,7 @@ import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
-import { botManager } from './server/botManager.js';
+import { botManager, type BotLifecycleEvent } from './server/botManager.js';
 import { parseZipFeature } from './server/featureSandbox.js';
 import {
   verifyAuthToken,
@@ -18,13 +18,18 @@ import {
   ADMIN_EMAIL,
   AuthenticatedUser,
 } from './server/authMiddleware.js';
-import { globalSettings } from './server/settings.ts';
+import { globalSettings, sanitizeSettingsPatch, publicSettingsView } from './server/settings.ts';
 import { assertPublicHost } from './server/netGuard.ts';
 import { rateLimit } from './server/rateLimit.ts';
 import { encryptSecret, decryptSecret } from './server/secrets.ts';
 import { sanitizeProfileInput } from './server/profiles.ts';
 import { createAdminRouter } from './server/adminRoutes.ts';
-import { CustomFeature, ActivityLog, BotProfile } from './src/types.js';
+import { StatsStore, type BotStats } from './server/stats.ts';
+import { BotScheduler } from './server/scheduler.ts';
+import { NotifyThrottle, buildDiscordPayload, sendDiscord, shouldNotify, validateDiscordWebhookUrl } from './server/notify.ts';
+import { MAX_OPEN_REQUESTS, LIMIT_FIELD, validateSupportInput, validateResolution } from './server/support.ts';
+import { isInWindow } from './src/lib/schedule.ts';
+import { CustomFeature, ActivityLog, BotProfile, SupportRequest, NotificationSettings } from './src/types.js';
 import { db, auth, storage, FieldValue } from './server/firebaseAdmin.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,6 +61,8 @@ botManager.setSocketIO(io);
 // ----------------------------------------------------------------------------
 const featuresStore = new Map<string, CustomFeature>();
 let activityLogs: ActivityLog[] = [];
+/** Bot online/offline/kick events for the per-user activity feed. Kept in memory only (they are frequent). */
+const eventFeed: ActivityLog[] = [];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
@@ -172,7 +179,13 @@ const defaultFeatures: CustomFeature[] = [
 async function loadSettings() {
   try {
     const snap = await db.collection('systemSettings').doc('global').get();
-    if (snap.exists) Object.assign(globalSettings, snap.data());
+    if (snap.exists) {
+      // Only known keys with the right type are accepted from storage.
+      const data = snap.data() || {};
+      for (const key of Object.keys(globalSettings) as Array<keyof typeof globalSettings>) {
+        if (data[key] !== undefined && typeof data[key] === typeof globalSettings[key]) (globalSettings as any)[key] = data[key];
+      }
+    }
   } catch (e: any) {
     console.warn('[Settings] Using defaults:', e.message);
   }
@@ -230,9 +243,16 @@ async function loadActivityLogs() {
   }
 }
 
-async function recordActivity(userId: string, userEmail: string, action: string, category: ActivityLog['category'], details: string) {
+async function recordActivity(
+  userId: string,
+  userEmail: string,
+  action: string,
+  category: ActivityLog['category'],
+  details: string,
+  extra: { profileId?: string; level?: ActivityLog['level'] } = {}
+) {
   const logId = `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-  const log: ActivityLog = { id: logId, userId, userEmail, action, category, details: String(details).slice(0, 1000), timestamp: nowIso() };
+  const log: ActivityLog = { id: logId, userId, userEmail, action, category, details: String(details).slice(0, 1000), timestamp: nowIso(), ...extra };
   activityLogs.unshift(log);
   if (activityLogs.length > 500) activityLogs.pop();
   try {
@@ -260,7 +280,13 @@ async function getProfileOwner(id: string): Promise<string | null> {
   return doc?.userId ?? null;
 }
 
-interface SecretDoc { userId: string; loginPassword?: string; featureSecrets?: Record<string, Record<string, string>> }
+interface SecretDoc {
+  userId: string;
+  loginPassword?: string;
+  /** Encrypted Discord webhook URL. */
+  discordWebhook?: string;
+  featureSecrets?: Record<string, Record<string, string>>;
+}
 
 async function getSecretDoc(id: string): Promise<SecretDoc | null> {
   const snap = await db.collection('botSecrets').doc(id).get();
@@ -308,8 +334,13 @@ botManager.setResolver({
   features: (userId) => featuresFor(userId),
 });
 botManager.onStopped((profileId, reason, fatal) => {
-  setProfileStatus(profileId, 'stopped');
-  if (fatal) recordActivity('system', 'system@minenode.internal', 'Bot Stopped', 'bot', `Profile ${profileId}: ${reason}`);
+  void setProfileStatus(profileId, 'stopped');
+  if (fatal) {
+    void (async () => {
+      const owner = await getProfileOwner(profileId).catch(() => null);
+      recordActivity(owner || 'system', 'system@minenode.internal', 'Bot Stopped', 'bot', `Profile ${profileId}: ${reason}`, { profileId, level: 'error' });
+    })();
+  }
 });
 botManager.setLogUploader(async ({ userId, profileId, logs }) => {
   try {
@@ -321,6 +352,139 @@ botManager.setLogUploader(async ({ userId, profileId, logs }) => {
     return null;
   }
 });
+
+// ----------------------------------------------------------------------------
+// Availability stats, activity feed and Discord alerts (all driven by bot lifecycle events)
+// ----------------------------------------------------------------------------
+const stats = new StatsStore(
+  {
+    async load(ids) {
+      const out = new Map<string, BotStats>();
+      if (!ids.length) return out;
+      const snaps = await db.getAll(...ids.map((id) => db.collection('botStats').doc(id)));
+      for (const s of snaps) if (s.exists) out.set(s.id, s.data() as BotStats);
+      return out;
+    },
+    async save(st) {
+      await db.collection('botStats').doc(st.profileId).set(st);
+    },
+  },
+  { heartbeatMs: (Number(process.env.STATS_HEARTBEAT_SEC) || 600) * 1000 }
+);
+
+const notifyThrottle = new NotifyThrottle();
+const alertCache = new Map<string, { value: { profile: BotProfile; url?: string } | null; exp: number }>();
+const lastAnnounced = new Map<string, string>();
+
+/** Profile + decrypted Discord webhook, cached briefly (alerts are rare, but a flapping bot is not). */
+async function loadAlertTarget(profileId: string) {
+  const hit = alertCache.get(profileId);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  const profile = await getProfileDoc(profileId);
+  let value: { profile: BotProfile; url?: string } | null = null;
+  if (profile) {
+    let url: string | undefined;
+    if (profile.notifications?.discordEnabled && profile.hasDiscordWebhook) {
+      const secrets = await getSecretDoc(profileId);
+      if (secrets?.discordWebhook) {
+        try { url = decryptSecret(secrets.discordWebhook); } catch { console.warn(`[Alerts] Cannot decrypt webhook for ${profileId}`); }
+      }
+    }
+    value = { profile, url };
+  }
+  alertCache.set(profileId, { value, exp: Date.now() + 30_000 });
+  return value;
+}
+
+/** True the first time an event kind happens since the bot was last online (so an outage is announced once). */
+function firstOfKind(e: BotLifecycleEvent): boolean {
+  if (e.type === 'online') { lastAnnounced.set(e.profileId, 'online'); return true; }
+  if (lastAnnounced.get(e.profileId) === e.type) return false;
+  lastAnnounced.set(e.profileId, e.type);
+  return true;
+}
+
+const FEED_META: Record<BotLifecycleEvent['type'], { action: string; level: NonNullable<ActivityLog['level']> }> = {
+  online: { action: 'Bot online', level: 'success' },
+  offline: { action: 'Bot offline', level: 'info' },
+  kicked: { action: 'Bot kicked', level: 'warning' },
+  error: { action: 'Connection problem', level: 'error' },
+};
+
+function pushFeed(e: BotLifecycleEvent) {
+  const meta = FEED_META[e.type];
+  eventFeed.unshift({
+    id: `ev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    userId: e.userId,
+    userEmail: 'system@minenode.internal',
+    action: e.reconnect ? 'Bot reconnected' : meta.action,
+    category: 'bot',
+    details: e.detail ? `${e.name}: ${e.detail}`.slice(0, 300) : e.name,
+    timestamp: nowIso(),
+    profileId: e.profileId,
+    level: meta.level,
+  });
+  if (eventFeed.length > 1000) eventFeed.length = 1000;
+}
+
+async function dispatchAlert(e: BotLifecycleEvent) {
+  try {
+    const target = await loadAlertTarget(e.profileId);
+    if (!target || !shouldNotify(target.profile.notifications, !!target.url, e.type)) return;
+    if (!notifyThrottle.allow(e.profileId, e.type)) return;
+    const detail = e.type === 'online' && e.reconnect ? 'The connection was restored.' : e.detail;
+    const result = await sendDiscord(target.url!, buildDiscordPayload(e.type, { botName: e.name, host: e.host, port: e.port, detail }));
+    if (!result.ok) {
+      recordActivity(e.userId, 'system@minenode.internal', 'Discord alert failed', 'bot', `${e.name}: ${result.error}`, { profileId: e.profileId, level: 'warning' });
+    }
+  } catch (err: any) {
+    console.warn('[Alerts] Dispatch failed:', err?.message);
+  }
+}
+
+botManager.onLifecycle((e) => {
+  if (e.type === 'online') void stats.onOnline(e.profileId, e.userId, { reconnect: e.reconnect });
+  else void stats.onOffline(e.profileId, e.userId, e.type);
+
+  if (e.manual) { lastAnnounced.delete(e.profileId); return; } // stopped on purpose: nothing to announce
+  if (!firstOfKind(e)) return;
+  pushFeed(e);
+  void dispatchAlert(e);
+});
+
+// ---- scheduler: starts/stops bots at their weekly window boundaries
+const scheduler = new BotScheduler({
+  async start(p) {
+    const r = await launchBot(null, p.id, 'start', { source: 'schedule' });
+    return r.status === 200 ? { ok: true } : { ok: false, error: String(r.body.error || 'Unknown error') };
+  },
+  stop(p) {
+    botManager.stopBot(p.id, 'Schedule window ended', { silent: true });
+    void setProfileStatus(p.id, 'stopped');
+  },
+  isActive(id) {
+    const s = botManager.getSession(id);
+    return !!s && ['online', 'connecting', 'reconnecting'].includes(s.status);
+  },
+  note(p, action, details, level) {
+    recordActivity(p.userId, 'system@minenode.internal', action, 'bot', details, { profileId: p.id, level });
+  },
+});
+
+function trackSchedule(profileId: string, doc: Partial<BotProfile> | null) {
+  if (doc?.schedule?.enabled) scheduler.set({ id: profileId, userId: doc.userId!, name: doc.name || profileId, schedule: doc.schedule }, profileId);
+  else scheduler.remove(profileId);
+}
+
+async function loadSchedules() {
+  try {
+    const snap = await db.collection('botProfiles').where('schedule.enabled', '==', true).get();
+    snap.forEach((d: any) => trackSchedule(d.id, d.data() as BotProfile));
+    console.log(`[Scheduler] Tracking ${scheduler.size()} scheduled bot(s).`);
+  } catch (e: any) {
+    console.warn('[Scheduler] Could not load schedules:', e.message);
+  }
+}
 
 /** Removes a feature everywhere: memory, Firestore, Storage, running bots and profiles that use it. */
 async function deleteFeatureEverywhere(feat: CustomFeature) {
@@ -349,6 +513,12 @@ async function deleteProfileEverywhere(profileId: string) {
   botManager.stopBot(profileId, 'Profile deleted', { silent: true });
   await db.collection('botProfiles').doc(profileId).delete();
   try { await db.collection('botSecrets').doc(profileId).delete(); } catch { /* ignore */ }
+  try { await stats.flush(); await db.collection('botStats').doc(profileId).delete(); } catch { /* ignore */ }
+  stats.forget(profileId);
+  scheduler.remove(profileId);
+  alertCache.delete(profileId);
+  lastAnnounced.delete(profileId);
+  notifyThrottle.forget(profileId);
   ownerCache.delete(profileId);
   const safeId = String(profileId).replace(/[^a-zA-Z0-9_-]/g, '_');
   try { fs.rmSync(path.join(AUTH_CACHE_DIR, safeId), { recursive: true, force: true }); } catch { /* ignore */ }
@@ -370,12 +540,25 @@ async function ownerLimit(userId: string): Promise<number> {
 async function launchBot(
   actor: AuthenticatedUser | null,
   profileId: string,
-  mode: 'start' | 'restart'
+  mode: 'start' | 'restart',
+  opts: { source?: 'user' | 'recovery' | 'schedule' } = {}
 ): Promise<{ status: number; body: Record<string, any> }> {
+  const source = opts.source ?? (actor ? 'user' : 'recovery');
   const profile = await loadRuntimeProfile(profileId);
   if (!profile) return { status: 404, body: { error: 'Bot profile not found. Save the profile first.' } };
   if (actor && profile.userId !== actor.uid && actor.role !== 'admin') {
     return { status: 403, body: { error: 'You are not authorized to run this bot.' } };
+  }
+
+  // Maintenance blocks new starts (not recovery of bots that were already running, and not administrators).
+  if (globalSettings.maintenanceMode && source !== 'recovery' && actor?.role !== 'admin') {
+    return { status: 503, body: { error: globalSettings.maintenanceMessage || 'MineNode is in maintenance. Starting bots is temporarily disabled.', maintenance: true } };
+  }
+  if (source === 'schedule') {
+    try {
+      const owner = await db.collection('users').doc(profile.userId).get();
+      if (owner.exists && owner.data()?.isSuspended) return { status: 403, body: { error: 'The owner of this bot is suspended.' } };
+    } catch { /* fall through; limits below still apply */ }
   }
 
   const existing = botManager.getSession(profileId);
@@ -422,8 +605,13 @@ async function recoverBots() {
           await setProfileStatus(doc.id, 'stopped');
           continue;
         }
+        // Scheduled bots only run inside their windows; the scheduler starts them when the next one opens.
+        if (p.schedule?.enabled && !isInWindow(p.schedule, new Date())) {
+          await setProfileStatus(doc.id, 'stopped');
+          continue;
+        }
         console.log(`[Recovery] Restarting bot: ${p.name} (${p.botUsername})`);
-        const r = await launchBot(null, doc.id, 'start');
+        const r = await launchBot(null, doc.id, 'start', { source: 'recovery' });
         if (r.status === 200) recovered++;
         else await setProfileStatus(doc.id, 'stopped');
       } catch (e: any) {
@@ -449,7 +637,7 @@ async function migrateLegacySecrets() {
       const data = d.data() as Record<string, any>;
       if (typeof data.loginPassword !== 'string') continue;
       if (data.loginPassword.trim()) {
-        const existing = (await getSecretDoc(d.id)) || { userId: data.userId };
+        const existing: SecretDoc = (await getSecretDoc(d.id)) || { userId: data.userId };
         if (!existing.loginPassword) existing.loginPassword = encryptSecret(data.loginPassword.trim());
         await db.collection('botSecrets').doc(d.id).set(existing);
         await d.ref.update({ loginPassword: FieldValue.delete(), hasLoginPassword: true });
@@ -468,7 +656,11 @@ async function bootstrap() {
   await loadSettings();
   await migrateLegacySecrets();
   await Promise.all([initializeFeatures(), loadActivityLogs()]);
+  stats.start();
   await recoverBots();
+  await loadSchedules();
+  scheduler.start();
+  void scheduler.tick(); // catch up right away: scheduled bots inside their window start now
 }
 const bootstrapped = bootstrap().catch(console.error);
 
@@ -573,7 +765,8 @@ app.get('/api/auth/me', verifyAuthToken, ah(async (req, res) => {
 }));
 
 app.get('/api/settings/public', (_req, res) => {
-  res.json({ allowRegistrations: globalSettings.allowRegistrations, allowPublicSubmissions: globalSettings.allowPublicSubmissions });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(publicSettingsView());
 });
 
 // ----------------------------------------------------------------------------
@@ -597,7 +790,7 @@ async function writeProfile(
   const accessible = featuresFor(ownerId);
   const parsed = sanitizeProfileInput(body, { partial: !!existing, accessibleFeatures: accessible, existing: existing || undefined });
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
-  const { data, loginPassword, featureSecrets } = parsed.value;
+  const { data, loginPassword, discordWebhookUrl, featureSecrets } = parsed.value;
 
   if (!existing) {
     const count = (await db.collection('botProfiles').where('userId', '==', ownerId).count().get()).data().count;
@@ -616,6 +809,15 @@ async function writeProfile(
   let secretsChanged = false;
   if (loginPassword === null) { delete secrets.loginPassword; secretsChanged = true; }
   else if (typeof loginPassword === 'string') { secrets.loginPassword = encryptSecret(loginPassword); secretsChanged = true; }
+  if (discordWebhookUrl === null) { delete secrets.discordWebhook; secretsChanged = true; }
+  else if (typeof discordWebhookUrl === 'string') { secrets.discordWebhook = encryptSecret(discordWebhookUrl); secretsChanged = true; }
+
+  // Alerts need a webhook. Turning them on without one is an error; removing the webhook turns them off.
+  const wantsDiscord = (data.notifications ?? existing?.notifications)?.discordEnabled === true;
+  if (wantsDiscord && !secrets.discordWebhook) {
+    if (data.notifications?.discordEnabled) return { status: 400, body: { error: 'Add a Discord webhook URL before turning alerts on.' } };
+    data.notifications = { ...(existing!.notifications as NotificationSettings), discordEnabled: false };
+  }
   if (featureSecrets) {
     secrets.featureSecrets ||= {};
     for (const [fid, kv] of Object.entries(featureSecrets)) {
@@ -641,11 +843,15 @@ async function writeProfile(
   };
   if (!existing) { doc.createdAt = nowIso(); doc.status = 'stopped'; }
   doc.hasLoginPassword = !!secrets.loginPassword;
+  doc.hasDiscordWebhook = !!secrets.discordWebhook;
   doc.featureSecretKeys = Object.fromEntries(Object.entries(secrets.featureSecrets || {}).map(([f, kv]) => [f, Object.keys(kv)]));
   delete doc.loginPassword;
+  delete doc.discordWebhookUrl;
 
   await db.collection('botProfiles').doc(profileId).set(doc);
   ownerCache.delete(profileId);
+  alertCache.delete(profileId);
+  trackSchedule(profileId, doc as Partial<BotProfile>);
 
   // Apply live where possible.
   let restartRequired = false;
@@ -680,6 +886,29 @@ app.delete('/api/profiles/:id', verifyAuthToken, ah(async (req, res) => {
   await deleteProfileEverywhere(req.params.id);
   recordActivity(req.user!.uid, req.user!.email, 'Delete Bot Profile', 'bot', `Deleted profile ${req.params.id}`);
   res.json({ success: true });
+}));
+
+/** Copies a bot (settings, schedule, alerts and stored secrets) under a new id. The copy starts stopped. */
+app.post('/api/profiles/:id/duplicate', verifyAuthToken, ah(async (req, res) => {
+  const user = req.user!;
+  const src = await getProfileDoc(req.params.id);
+  if (!src) return res.status(404).json({ error: 'Profile not found.' });
+  if (src.userId !== user.uid && user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+
+  const count = (await db.collection('botProfiles').where('userId', '==', src.userId).count().get()).data().count;
+  if (count >= MAX_PROFILES_PER_USER) return res.status(400).json({ error: `Profile limit reached (${MAX_PROFILES_PER_USER}).` });
+
+  const newId = `bot-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+  const copy: Record<string, any> = { ...src, name: `${src.name} copy`.slice(0, 64), status: 'stopped', createdAt: nowIso(), updatedAt: nowIso() };
+  delete copy.id;
+  delete copy.lastHeartbeat;
+  // Two bots with the same schedule would start together and share one account slot: the copy starts unscheduled.
+  if (copy.schedule) copy.schedule = { ...copy.schedule, enabled: false };
+  const secrets = await getSecretDoc(src.id);
+  if (secrets) await db.collection('botSecrets').doc(newId).set({ ...secrets, userId: src.userId });
+  await db.collection('botProfiles').doc(newId).set(copy);
+  recordActivity(user.uid, user.email, 'Duplicate Bot Profile', 'bot', `Duplicated "${src.name}"`, { profileId: newId });
+  res.json({ success: true, id: newId, profile: { ...copy, id: newId } });
 }));
 
 // ----------------------------------------------------------------------------
@@ -730,6 +959,38 @@ app.post('/api/bots/stop', verifyAuthToken, startLimiter, ah(async (req, res) =>
   res.json({ success: true, message: result.message });
 }));
 
+/** Start or stop all of the caller's bots (or a subset) in one request. Starts are staggered to avoid login throttling. */
+app.post('/api/bots/bulk', verifyAuthToken, startLimiter, ah(async (req, res) => {
+  const user = req.user!;
+  const action = req.body?.action;
+  if (action !== 'start' && action !== 'stop') return res.status(400).json({ error: 'Action must be "start" or "stop".' });
+
+  const snap = await db.collection('botProfiles').where('userId', '==', user.uid).get();
+  const mine = new Set<string>(snap.docs.map((d: any) => d.id));
+  const wanted: string[] = Array.isArray(req.body?.ids)
+    ? req.body.ids.filter((id: unknown): id is string => typeof id === 'string' && mine.has(id))
+    : Array.from(mine);
+
+  const results: Array<{ id: string; ok: boolean; message?: string }> = [];
+  for (const id of wanted.slice(0, 25)) {
+    const session = botManager.getSession(id);
+    const active = !!session && ['online', 'connecting', 'reconnecting'].includes(session.status);
+    if (action === 'start') {
+      if (active) { results.push({ id, ok: true, message: 'Already running.' }); continue; }
+      const r = await launchBot(user, id, 'start');
+      results.push({ id, ok: r.status === 200, message: r.status === 200 ? undefined : String(r.body.error || 'Could not start.') });
+      if (r.status === 200) await sleep(750);
+      if (r.status === 503) break; // maintenance or capacity: the remaining bots would fail the same way
+    } else {
+      if (active) botManager.stopBot(id, `Manual stop by ${user.email}`, { silent: true });
+      await setProfileStatus(id, 'stopped');
+      results.push({ id, ok: true });
+    }
+  }
+  recordActivity(user.uid, user.email, action === 'start' ? 'Start All Bots' : 'Stop All Bots', 'bot', `${results.filter((r) => r.ok).length} of ${results.length} succeeded`);
+  res.json({ success: true, results });
+}));
+
 // Everything below addresses one bot: authenticate, then verify ownership once.
 app.use('/api/bots/:profileId', verifyAuthToken, ah(async (req, res, next) => {
   const owner = await getProfileOwner(req.params.profileId);
@@ -739,6 +1000,10 @@ app.use('/api/bots/:profileId', verifyAuthToken, ah(async (req, res, next) => {
 }));
 
 app.get('/api/bots/:profileId/state', (req, res) => res.json(botManager.getLiveState(req.params.profileId)));
+app.get('/api/bots/:profileId/stats', ah(async (req, res) => {
+  const owner = await getProfileOwner(req.params.profileId);
+  res.json(await stats.summary(req.params.profileId, owner || req.user!.uid));
+}));
 app.get('/api/bots/:profileId/inventory', (req, res) => res.json(botManager.getInventory(req.params.profileId)));
 app.get('/api/bots/:profileId/players', (req, res) => res.json(botManager.getPlayers(req.params.profileId)));
 app.get('/api/bots/:profileId/logs', (req, res) => res.json(botManager.getConsoleLogs(req.params.profileId)));
@@ -805,6 +1070,98 @@ app.post('/api/bots/:profileId/sync-packets', (req, res) => {
   if (!result.success) return res.status(400).json({ error: result.message });
   res.json({ success: true, message: result.message });
 });
+
+// ----------------------------------------------------------------------------
+// Fleet overview, activity feed, Discord test, support requests
+// ----------------------------------------------------------------------------
+app.get('/api/fleet/stats', verifyAuthToken, ah(async (req, res) => {
+  const snap = await db.collection('botProfiles').where('userId', '==', req.user!.uid).get();
+  const ids: string[] = snap.docs.map((d: any) => d.id);
+  const owners = Object.fromEntries(ids.map((id) => [id, req.user!.uid]));
+  res.json(await stats.summaries(ids, owners));
+}));
+
+app.get('/api/activity', verifyAuthToken, (req, res) => {
+  const uid = req.user!.uid;
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit)) || 30));
+  const merged = [...activityLogs.filter((l) => l.userId === uid), ...eventFeed.filter((l) => l.userId === uid)]
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    .slice(0, limit);
+  res.json(merged);
+});
+
+const alertTestLimiter = rateLimit({ windowMs: 60_000, max: 6, message: 'Too many test messages. Wait a minute and try again.' });
+/** Sends a test message to a webhook: either a URL typed in the form, or the one already saved for a bot. */
+app.post('/api/alerts/test', verifyAuthToken, alertTestLimiter, ah(async (req, res) => {
+  const user = req.user!;
+  const { profileId, url: typed } = req.body || {};
+  let url: string | undefined;
+  let name = 'your bot';
+  let host = 'example.org';
+  let port = 25565;
+
+  if (typeof typed === 'string' && typed.trim()) {
+    const v = validateDiscordWebhookUrl(typed);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    url = v.url;
+  }
+  if (typeof profileId === 'string' && profileId) {
+    const owner = await getProfileOwner(profileId);
+    if (!owner) return res.status(404).json({ error: 'Bot profile not found.' });
+    if (owner !== user.uid && user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+    const p = await getProfileDoc(profileId);
+    if (p) { name = p.name; host = p.serverHost; port = p.serverPort; }
+    if (!url) {
+      const secrets = await getSecretDoc(profileId);
+      if (secrets?.discordWebhook) { try { url = decryptSecret(secrets.discordWebhook); } catch { /* handled below */ } }
+    }
+  }
+  if (!url) return res.status(400).json({ error: 'Paste a Discord webhook URL first.' });
+
+  const result = await sendDiscord(url, buildDiscordPayload('test', { botName: name, host, port }));
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  res.json({ success: true, message: 'Test message sent. Check your Discord channel.' });
+}));
+
+const supportLimiter = rateLimit({ windowMs: 3_600_000, max: 8, message: 'You have sent several requests recently. Try again in a while.' });
+
+app.get('/api/support', verifyAuthToken, ah(async (req, res) => {
+  const snap = await db.collection('supportRequests').where('userId', '==', req.user!.uid).get();
+  const list = snap.docs
+    .map((d: any) => d.data() as SupportRequest)
+    .sort((a: SupportRequest, b: SupportRequest) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 50);
+  res.json(list);
+}));
+
+app.post('/api/support', verifyAuthToken, supportLimiter, ah(async (req, res) => {
+  const user = req.user!;
+  const v = validateSupportInput(req.body, { botLimit: user.botLimit, featureLimit: user.featureLimit });
+  if (!v.ok) return res.status(400).json({ error: v.error });
+
+  const open = (await db.collection('supportRequests').where('userId', '==', user.uid).where('status', '==', 'open').count().get()).data().count;
+  if (open >= MAX_OPEN_REQUESTS) {
+    return res.status(400).json({ error: `You already have ${MAX_OPEN_REQUESTS} open requests. Wait for an answer before sending another.` });
+  }
+
+  let displayName: string | undefined;
+  try { displayName = (await db.collection('users').doc(user.uid).get()).data()?.displayName; } catch { /* optional */ }
+  const request: SupportRequest = {
+    id: `sr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    userId: user.uid,
+    userEmail: user.email,
+    displayName,
+    type: v.value.type,
+    requestedValue: v.value.requestedValue,
+    currentValue: v.value.type === 'bot_limit' ? user.botLimit : v.value.type === 'feature_limit' ? user.featureLimit : undefined,
+    message: v.value.message,
+    status: 'open',
+    createdAt: nowIso(),
+  };
+  await db.collection('supportRequests').doc(request.id).set(request);
+  recordActivity(user.uid, user.email, 'Support Request', 'user', `${request.type}${request.requestedValue ? ` (asks for ${request.requestedValue})` : ''}`);
+  res.json({ success: true, request });
+}));
 
 // ----------------------------------------------------------------------------
 // Custom features
@@ -948,15 +1305,16 @@ admin.use(verifyAuthToken, requireAdmin);
 
 admin.get('/overview', ah(async (_req, res) => {
   const all = botManager.getAllActiveBots();
-  let totalUsers = 0, suspendedUsers = 0, adminUsers = 0, totalProfiles = 0;
+  let totalUsers = 0, suspendedUsers = 0, adminUsers = 0, totalProfiles = 0, openSupportRequests = 0;
   try {
     totalUsers = (await db.collection('users').count().get()).data().count;
     suspendedUsers = (await db.collection('users').where('isSuspended', '==', true).count().get()).data().count;
     adminUsers = (await db.collection('users').where('role', '==', 'admin').count().get()).data().count;
     totalProfiles = (await db.collection('botProfiles').count().get()).data().count;
+    openSupportRequests = (await db.collection('supportRequests').where('status', '==', 'open').count().get()).data().count;
   } catch { /* directory unavailable */ }
   res.json({
-    totalUsers, suspendedUsers, adminUsers, totalProfiles,
+    totalUsers, suspendedUsers, adminUsers, totalProfiles, openSupportRequests,
     activeBots: all.length,
     runningBots: all.filter((b) => b.status === 'online').length,
     pendingFeatures: Array.from(featuresStore.values()).filter((f) => f.status === 'pending').length,
@@ -1014,23 +1372,79 @@ admin.post('/features/:featureId/moderate', ah(async (req, res) => {
   res.status(400).json({ error: 'Invalid moderation parameters' });
 }));
 
-admin.get('/logs', (_req, res) => res.json(activityLogs));
+/** Activity log with optional filters: ?category=bot&q=text&limit=200 */
+function filterLogs(query: Request['query']): ActivityLog[] {
+  let list = activityLogs;
+  const category = String(query.category || '');
+  if (category) list = list.filter((l) => l.category === category);
+  const q = String(query.q || '').trim().toLowerCase();
+  if (q) list = list.filter((l) => `${l.action} ${l.details} ${l.userEmail}`.toLowerCase().includes(q));
+  return list.slice(0, Math.min(500, Math.max(1, Math.floor(Number(query.limit)) || 500)));
+}
+admin.get('/logs', (req, res) => res.json(filterLogs(req.query)));
+
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`; // also defuses spreadsheet formula injection
+admin.get('/logs.csv', (req, res) => {
+  const rows = filterLogs(req.query).map((l) => [l.timestamp, l.category, l.action, l.userEmail, l.details].map(csvCell).join(','));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="minenode-activity.csv"');
+  res.send(['time,category,action,user,details', ...rows].join('\n'));
+});
 
 admin.get('/settings', (_req, res) => res.json({ settings: globalSettings }));
 admin.post('/settings', ah(async (req, res) => {
-  const b = req.body || {};
-  const int = (v: any, min: number, max: number) => (Number.isInteger(v) && v >= min && v <= max ? v : undefined);
-  const next: Partial<typeof globalSettings> = {};
-  const dbl = int(b.defaultBotLimit, 1, 999); if (dbl !== undefined) next.defaultBotLimit = dbl;
-  const dfl = int(b.defaultFeatureLimit, 1, 999); if (dfl !== undefined) next.defaultFeatureLimit = dfl;
-  const mtb = int(b.maxTotalBots, 1, 100000); if (mtb !== undefined) next.maxTotalBots = mtb;
-  if (typeof b.allowPublicSubmissions === 'boolean') next.allowPublicSubmissions = b.allowPublicSubmissions;
-  if (typeof b.allowRegistrations === 'boolean') next.allowRegistrations = b.allowRegistrations;
-  Object.assign(globalSettings, next);
+  const r = sanitizeSettingsPatch(req.body);
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  Object.assign(globalSettings, r.patch);
   await saveSettings();
   invalidateUserCache();
-  recordActivity(req.user!.uid, req.user!.email, 'Update Global Settings', 'admin', `Updated platform settings: ${JSON.stringify(next)}`);
+  recordActivity(req.user!.uid, req.user!.email, 'Update Global Settings', 'admin', `Updated platform settings: ${JSON.stringify(r.patch)}`);
   res.json({ success: true, settings: globalSettings });
+}));
+
+// ---- support requests (users ask for more bots / features / help)
+admin.get('/support', ah(async (req, res) => {
+  const status = String(req.query.status || '');
+  let query: any = db.collection('supportRequests');
+  if (['open', 'approved', 'rejected'].includes(status)) query = query.where('status', '==', status);
+  const snap = await query.limit(300).get();
+  const list = snap.docs
+    .map((d: any) => d.data() as SupportRequest)
+    .sort((a: SupportRequest, b: SupportRequest) => b.createdAt.localeCompare(a.createdAt));
+  res.json(list);
+}));
+
+admin.post('/support/:id/resolve', ah(async (req, res) => {
+  const ref = db.collection('supportRequests').doc(req.params.id);
+  const snap = await ref.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Request not found.' });
+  const request = snap.data() as SupportRequest;
+
+  const v = validateResolution(req.body, request);
+  if (!v.ok) return res.status(request.status !== 'open' ? 409 : 400).json({ error: v.error });
+  const { action, note, value } = v.value;
+
+  const patch: Partial<SupportRequest> = {
+    status: action === 'approve' ? 'approved' : 'rejected',
+    adminNote: note,
+    resolvedAt: nowIso(),
+    resolvedBy: req.user!.email,
+  };
+  const field = LIMIT_FIELD[request.type];
+  if (action === 'approve' && field && value !== undefined) {
+    const userRef = db.collection('users').doc(request.userId);
+    if (!(await userRef.get()).exists) return res.status(404).json({ error: 'This user no longer exists.' });
+    await userRef.update({ [field]: value, updatedAt: nowIso() });
+    invalidateUserCache(request.userId);
+    patch.grantedValue = value;
+  }
+  await ref.update(patch);
+  recordActivity(
+    req.user!.uid, req.user!.email,
+    action === 'approve' ? 'Support Request Approved' : 'Support Request Rejected', 'admin',
+    `${request.userEmail}: ${request.type}${patch.grantedValue !== undefined ? ` set to ${patch.grantedValue}` : ''}`
+  );
+  res.json({ success: true, request: { ...request, ...patch } });
 }));
 
 app.use('/api/admin', admin);
@@ -1124,8 +1538,10 @@ async function startServer() {
 
 const shutdown = (label: string) => () => {
   console.log(label);
+  scheduler.stop();
   botManager.shutdownAll(); // keeps Firestore status "running" so bots are recovered on next boot
-  process.exit(0);
+  // Give the availability stats a moment to reach Firestore, then exit regardless.
+  void Promise.race([stats.flush(), sleep(2500)]).finally(() => process.exit(0));
 };
 process.on('SIGINT', shutdown('Stopping all bot processes and exiting gracefully...'));
 process.on('SIGTERM', shutdown('Terminating worker processes...'));

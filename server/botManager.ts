@@ -62,6 +62,21 @@ export interface ActiveBotSession {
   msaCode?: { userCode: string; verificationUri: string; expiresAt: number } | null;
 }
 
+/** Emitted whenever a bot's connection changes state. Used for availability stats, alerts and the activity feed. */
+export interface BotLifecycleEvent {
+  type: 'online' | 'offline' | 'kicked' | 'error';
+  profileId: string;
+  userId: string;
+  name: string;
+  host: string;
+  port: number;
+  detail?: string;
+  /** The bot was stopped on purpose (owner, admin, schedule, server shutdown): no alert should be sent. */
+  manual?: boolean;
+  /** The login follows an automatic reconnect. */
+  reconnect?: boolean;
+}
+
 export interface BotResolver {
   /** Fresh runtime profile (secrets decrypted) for a profile id, or null if it no longer exists. */
   profile(id: string): Promise<BotProfile | null>;
@@ -79,11 +94,28 @@ export class BotManager {
   private shuttingDown = false;
   private stoppedHook: ((profileId: string, reason: string, fatal: boolean) => void) | null = null;
   private logUploader: ((session: { userId: string; profileId: string; logs: ConsoleLogMessage[] }) => Promise<string | null>) | null = null;
+  private lifecycleHook: ((e: BotLifecycleEvent) => void) | null = null;
 
   constructor() {}
 
   public setResolver(r: BotResolver) { this.resolver = r; }
   public onStopped(fn: (profileId: string, reason: string, fatal: boolean) => void) { this.stoppedHook = fn; }
+  public onLifecycle(fn: (e: BotLifecycleEvent) => void) { this.lifecycleHook = fn; }
+
+  private emitLifecycle(session: ActiveBotSession, type: BotLifecycleEvent['type'], extra: Partial<BotLifecycleEvent> = {}) {
+    if (!this.lifecycleHook) return;
+    try {
+      this.lifecycleHook({
+        type,
+        profileId: session.profile.id,
+        userId: session.profile.userId,
+        name: session.profile.name,
+        host: session.profile.serverHost,
+        port: session.profile.serverPort,
+        ...extra,
+      });
+    } catch { /* observers must never break a bot */ }
+  }
   public setLogUploader(fn: NonNullable<BotManager['logUploader']>) { this.logUploader = fn; }
 
   public setSocketIO(io: SocketIOServer) {
@@ -346,6 +378,7 @@ export class BotManager {
         this.addLog(profile.id, 'error', `Connection error: ${msg}`);
         this.broadcastState(profile.id);
         this.cleanupBotListeners(session);
+        this.emitLifecycle(session, 'error', { detail: msg });
 
         const isFatalHostError = rawMsg.includes('ENOTFOUND') || rawMsg.includes('EINVAL') || rawMsg.includes('EAI_AGAIN') || rawMsg.includes('Unsupported version');
         if (!isFatalHostError) {
@@ -370,6 +403,7 @@ export class BotManager {
       // Setup Bot Event Listeners
       bot.on('login', () => {
         if (!isCurrent()) return;
+        const wasReconnect = session.reconnectAttempts > 0;
         session.reconnectAttempts = 0;
         session.msaCode = null;
         session.status = 'online';
@@ -378,6 +412,7 @@ export class BotManager {
         session.errorMessage = undefined;
         this.addLog(profile.id, 'info', `Successfully authenticated & logged into Minecraft server.`);
         this.broadcastState(profile.id);
+        this.emitLifecycle(session, 'online', { reconnect: wasReconnect });
 
         // Load configured features (only ones this user is allowed to run)
         this.loadFeaturesInto(session);
@@ -599,6 +634,7 @@ export class BotManager {
         this.addLog(profile.id, 'warn', `Bot kicked by server: ${displayReason} [Cooldown: ${cooldownSec}s]`);
         this.broadcastState(profile.id);
         this.cleanupBotListeners(session);
+        this.emitLifecycle(session, 'kicked', { detail: displayReason });
         this.handleAutoReconnect(session);
       });
 
@@ -609,6 +645,7 @@ export class BotManager {
         this.addLog(profile.id, 'system', `Connection ended: ${reasonStr}`);
         this.cleanupBotListeners(session);
         this.broadcastState(profile.id);
+        this.emitLifecycle(session, 'offline', { detail: reasonStr });
         this.handleAutoReconnect(session);
       });
 
@@ -698,6 +735,7 @@ export class BotManager {
     this.addLog(profileId, 'system', `Bot stopped (${reason}).`);
     this.broadcastState(profileId);
     this.activeBots.delete(profileId);
+    this.emitLifecycle(session, 'offline', { manual: true, detail: reason });
     if (!opts.silent && !this.shuttingDown) this.stoppedHook?.(profileId, reason, false);
 
     return { success: true, message: 'Bot stopped successfully.' };

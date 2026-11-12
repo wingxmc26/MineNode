@@ -16,6 +16,8 @@ service cloud.firestore {
     //   activityLogs/{id}      owner or admin read
     //   systemSettings/{id}    signed-in read
     //   botSecrets/{id}        server only (encrypted credentials)
+    //   botStats/{id}          server only (availability history, served through the API)
+    //   supportRequests/{id}   server only (served through the API)
     // ---------------------------------------------------------------------
 
     function isSignedIn() {
@@ -67,6 +69,14 @@ service cloud.firestore {
     }
 
     match /botSecrets/{profileId} {
+      allow read, write: if false;
+    }
+
+    match /botStats/{profileId} {
+      allow read, write: if false;
+    }
+
+    match /supportRequests/{requestId} {
       allow read, write: if false;
     }
   }

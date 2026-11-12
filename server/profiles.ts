@@ -1,4 +1,6 @@
 import { validateHostFormat, validatePort } from './netGuard.ts';
+import { validateDiscordWebhookUrl, normalizeNotifications } from './notify.ts';
+import { normalizeSchedule } from '../src/lib/schedule.ts';
 import type { BotProfile, CustomFeature } from '../src/types.js';
 
 /** Fields a client may set on a bot profile. Everything else is ignored. */
@@ -19,6 +21,8 @@ export interface SanitizedProfile {
   data: Partial<BotProfile>;
   /** undefined = untouched, string = set/replace, null = remove */
   loginPassword?: string | null;
+  /** Same semantics as loginPassword: validated Discord webhook URL, null removes it. */
+  discordWebhookUrl?: string | null;
   /** featureId -> key -> value (string = set, null = remove) for secret feature settings */
   featureSecrets?: Record<string, Record<string, string | null>>;
 }
@@ -85,6 +89,29 @@ export function sanitizeProfileInput(
     else if (input.loginPassword.trim() !== '') loginPassword = input.loginPassword.trim(); // '' = keep existing
   }
 
+  if (input.schedule !== undefined) {
+    const r = normalizeSchedule(input.schedule);
+    if (!r.ok) return { ok: false, error: r.error };
+    out.schedule = r.value;
+  }
+
+  if (input.notifications !== undefined) {
+    const r = normalizeNotifications(input.notifications);
+    if (!r.ok) return { ok: false, error: r.error };
+    out.notifications = r.value;
+  }
+
+  let discordWebhookUrl: string | null | undefined;
+  if (input.discordWebhookUrl !== undefined) {
+    if (input.discordWebhookUrl === null) discordWebhookUrl = null;
+    else if (typeof input.discordWebhookUrl === 'string' && input.discordWebhookUrl.trim() === '') discordWebhookUrl = undefined; // '' = keep existing
+    else {
+      const r = validateDiscordWebhookUrl(input.discordWebhookUrl);
+      if (!r.ok) return { ok: false, error: r.error };
+      discordWebhookUrl = r.url;
+    }
+  }
+
   let featureSecrets: SanitizedProfile['featureSecrets'];
   if (input.activeFeatures !== undefined) {
     if (!Array.isArray(input.activeFeatures) || input.activeFeatures.length > 20 || input.activeFeatures.some((x: any) => typeof x !== 'string')) {
@@ -140,5 +167,5 @@ export function sanitizeProfileInput(
     out.activeFeatures ??= [];
   }
 
-  return { ok: true, value: { data: out as Partial<BotProfile>, loginPassword, featureSecrets } };
+  return { ok: true, value: { data: out as Partial<BotProfile>, loginPassword, discordWebhookUrl, featureSecrets } };
 }
