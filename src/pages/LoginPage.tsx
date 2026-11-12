@@ -59,8 +59,8 @@ export function LoginPage({ setCurrentTab }: LoginPageProps) {
   };
 
   return (
-    <div className="min-h-[calc(100vh-64px)] flex items-center justify-center px-4 py-12 bg-[#0c0d0e]">
-      <div className="w-full max-w-md bg-[#121417] border border-neutral-800 rounded-2xl p-6 sm:p-8 shadow-xl">
+    <div className="mn-auth-screen">
+      <div className="mn-auth-card">
         <div className="text-center mb-6">
           <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 mx-auto flex items-center justify-center mb-3">
             <Cpu className="w-5 h-5" />

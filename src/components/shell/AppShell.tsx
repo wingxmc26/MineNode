@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronsUpDown, LifeBuoy, LogOut, Puzzle, Search, Server, ShieldCheck, Terminal } from 'lucide-react';
+import { BookOpen, ChevronsUpDown, LifeBuoy, LogOut, Puzzle, Search, Server, ShieldCheck, Terminal, Menu, X, Plus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useBot } from '../../context/BotContext.js';
 import { useUI } from '../../context/UIContext.js';
@@ -117,7 +117,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 export function AppShell({ currentTab, setCurrentTab, children }: Props) {
   const { isAdmin } = useAuth();
   const { activeBotsCount } = useBot();
-  const { setPaletteOpen, openSupport } = useUI();
+  const { setPaletteOpen, openSupport, requestAction } = useUI();
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   // Ctrl/Cmd+K from anywhere in the signed-in app.
   useEffect(() => {
@@ -174,7 +175,8 @@ export function AppShell({ currentTab, setCurrentTab, children }: Props) {
       </aside>
 
       {/* Top bar */}
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-edge bg-ground/85 px-4 backdrop-blur-md sm:px-6">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-edge bg-ground/85 px-4 backdrop-blur-xl sm:px-6">
+        <button type="button" className="grid h-9 w-9 place-items-center rounded-xl border border-edge bg-surface text-ink-2 lg:hidden" aria-label="Open navigation" aria-expanded={mobileDrawerOpen} onClick={() => setMobileDrawerOpen(true)}><Menu className="h-4 w-4" /></button>
         <div className="flex items-center gap-2.5 lg:hidden">
           <BrandMark size={26} />
           <Wordmark />
@@ -195,6 +197,14 @@ export function AppShell({ currentTab, setCurrentTab, children }: Props) {
         </button>
       </header>
 
+      {mobileDrawerOpen && <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+        <button className="absolute inset-0 bg-black/65 backdrop-blur-sm" aria-label="Close navigation" onClick={() => setMobileDrawerOpen(false)} />
+        <aside className="relative h-full w-[min(320px,86vw)] border-r border-edge bg-surface p-4 shadow-2xl animate-drawer-in">
+          <div className="mb-7 flex items-center justify-between"><div className="flex items-center gap-3"><BrandMark /><Wordmark /></div><button className="btn btn-ghost btn-icon" aria-label="Close menu" onClick={() => setMobileDrawerOpen(false)}><X className="h-4 w-4" /></button></div>
+          <nav className="space-y-1" aria-label="Mobile main">{items.map((item) => { const Icon = item.icon; const active = currentTab === item.id; return <button key={item.id} type="button" onClick={() => { setCurrentTab(item.id); setMobileDrawerOpen(false); }} className={`flex h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold ${active ? 'bg-surface-3 text-ink' : 'text-ink-2 hover:bg-surface-2'}`}><Icon className={`h-4 w-4 ${active ? 'text-go' : ''}`} />{item.label}</button>; })}</nav>
+          <div className="mt-7"><SlotMeter /></div>
+        </aside>
+      </div>}
       <div className="px-4 pt-4 sm:px-6"><Banners /></div>
 
       <main className="pb-24 lg:pb-10">{children}</main>
@@ -222,6 +232,7 @@ export function AppShell({ currentTab, setCurrentTab, children }: Props) {
         })}
       </nav>
 
+      <button type="button" aria-label="Create a new bot" title="Create a new bot" onClick={() => { requestAction({ type: 'new-bot' }); setCurrentTab('dashboard'); }} className="fixed bottom-[82px] right-5 z-30 grid h-14 w-14 place-items-center rounded-2xl border border-cyan-200/30 bg-gradient-to-br from-cyan-300 to-emerald-300 text-slate-950 shadow-[0_12px_38px_rgba(30,190,190,.22)] transition-transform hover:-translate-y-1 lg:hidden"><Plus className="h-6 w-6" /></button>
       <CommandPalette setCurrentTab={setCurrentTab} />
       <SupportModal />
     </div>

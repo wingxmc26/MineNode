@@ -1,68 +1,59 @@
-import { initializeApp, getApps, cert, applicationDefault } from 'firebase-admin/app';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { getStorage } from 'firebase-admin/storage';
 
 import firebaseConfig from '../firebase-applet-config.json';
 
-// Keep the browser config and Admin SDK on the same Firebase project.
-// Railway must provide FIREBASE_SERVICE_ACCOUNT_KEY as the full service-account
-// JSON string. Never commit the private key to this repository.
-const projectId =
-  process.env.FIREBASE_PROJECT_ID ||
-  process.env.VITE_FIREBASE_PROJECT_ID ||
-  firebaseConfig.projectId;
+// Initialize Firebase Admin safely
+let dbInstance: any;
+let authInstance: any;
+let storageInstance: any;
 
-const storageBucket =
-  process.env.FIREBASE_STORAGE_BUCKET ||
-  process.env.VITE_FIREBASE_STORAGE_BUCKET ||
-  firebaseConfig.storageBucket;
-
-let app;
 try {
-  const existing = getApps();
-  if (existing.length) {
-    app = existing[0];
-  } else {
-    const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-
-    if (rawServiceAccount) {
-      const serviceAccount = JSON.parse(rawServiceAccount);
-      if (serviceAccount.project_id && serviceAccount.project_id !== projectId) {
-        throw new Error(
-          `Firebase project mismatch: service account is for "${serviceAccount.project_id}", but app config is "${projectId}".`
-        );
-      }
-      app = initializeApp({
-        credential: cert(serviceAccount),
-        projectId: serviceAccount.project_id || projectId,
-        storageBucket,
+  if (!getApps().length) {
+    const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+    const fallbackProjectId = process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || firebaseConfig.projectId;
+    
+    if (serviceAccountKey) {
+      const parsedKey = JSON.parse(serviceAccountKey);
+      initializeApp({
+        credential: cert(parsedKey),
+        projectId: parsedKey.project_id || fallbackProjectId,
+        storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket || `${parsedKey.project_id}.appspot.com`
       });
-      console.log(`[Firebase] Admin SDK initialized for project "${projectId}" with Service Account.`);
-    } else if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'FIREBASE_SERVICE_ACCOUNT_KEY is missing. Add the new MineNode Firebase service-account JSON to Railway Variables.'
-      );
+      console.log('[Firebase] Admin SDK initialized with Service Account.');
     } else {
-      app = initializeApp({
-        credential: applicationDefault(),
-        projectId,
-        storageBucket,
+      // Works on Google Cloud / with GOOGLE_APPLICATION_CREDENTIALS. Elsewhere, requests will fail with a
+      // clear error until FIREBASE_SERVICE_ACCOUNT_KEY is provided.
+      initializeApp({ 
+        projectId: fallbackProjectId || 'minenode-hosting',
+        storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket
       });
-      console.log(`[Firebase] Admin SDK initialized for project "${projectId}" with application-default credentials.`);
+      console.log('[Firebase] Admin SDK initialized with application-default credentials (set FIREBASE_SERVICE_ACCOUNT_KEY outside Google Cloud).');
     }
   }
+  dbInstance = getFirestore();
+  try { dbInstance.settings({ ignoreUndefinedProperties: true }); } catch { /* already initialised */ }
+  authInstance = getAuth();
+  storageInstance = getStorage();
 } catch (error: any) {
-  console.error('[Firebase] Admin SDK initialization failed:', error?.message || error);
-  throw error;
+  console.warn('[Firebase] Running in no-persistence mode (Admin SDK disabled).');
+  
+  const errorProxy = (name: string) => new Proxy({}, {
+    get: (target, prop) => {
+      return () => {
+        throw new Error(`${name} operation "${String(prop)}" failed: Missing FIREBASE_SERVICE_ACCOUNT_KEY.`);
+      };
+    }
+  });
+
+  dbInstance = errorProxy('Firestore');
+  authInstance = errorProxy('Auth');
+  storageInstance = errorProxy('Storage');
 }
 
-export const db = getFirestore(app);
-try {
-  db.settings({ ignoreUndefinedProperties: true });
-} catch {
-  // Firestore settings can only be applied once per process.
-}
-export const auth = getAuth(app);
-export const storage = getStorage(app);
+export const db = dbInstance;
+export const auth = authInstance;
+export const storage = storageInstance;
 export { FieldValue };

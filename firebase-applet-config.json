@@ -1,9 +1,9 @@
 {
-  "projectId": "minenode-new",
-  "appId": "1:20233706644:web:874ad0fbcc07d18d562881",
   "apiKey": "AIzaSyDBGPDbMtyONCP6vW99PKMoPrqqTUWVt9E",
   "authDomain": "minenode-new.firebaseapp.com",
+  "projectId": "minenode-new",
   "storageBucket": "minenode-new.firebasestorage.app",
   "messagingSenderId": "20233706644",
+  "appId": "1:20233706644:web:874ad0fbcc07d18d562881",
   "measurementId": "G-26WLB55M2K"
 }

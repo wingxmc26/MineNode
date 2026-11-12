@@ -1,191 +1,91 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext.js';
-import { 
-  Bot, 
-  Terminal, 
-  ShieldCheck, 
-  Zap, 
-  Cpu, 
-  Server, 
-  Layers, 
-  ArrowRight, 
-  CheckCircle2, 
-  ExternalLink 
+import {
+  ArrowRight, Bot, Terminal, ShieldCheck, Zap, Cpu, Server, Layers,
+  Activity, Clock3, Workflow, Check, ChevronDown, Menu, X, Gauge,
 } from 'lucide-react';
 
-interface LandingPageProps {
-  setCurrentTab: (tab: string) => void;
-}
+interface LandingPageProps { setCurrentTab: (tab: string) => void }
+
+const features = [
+  { icon: Terminal, title: 'Live console & chat', text: 'Follow runtime output, read in-game chat and send commands through a real-time control channel.' },
+  { icon: Activity, title: 'Fleet at a glance', text: 'See connection state, recent activity and bot health without jumping between screens.' },
+  { icon: Layers, title: 'Inventory & movement', text: 'Inspect live inventory data and control movement with the in-browser control panel.' },
+  { icon: Workflow, title: 'Custom feature packages', text: 'Upload modular ZIP features with isolated execution and permission-aware runtime controls.' },
+  { icon: Clock3, title: 'Schedules & recovery', text: 'Configure schedules and reconnect behaviour for the bot profiles you manage.' },
+  { icon: ShieldCheck, title: 'Account & admin controls', text: 'Role-aware access, server-enforced administration and account-level bot limits.' },
+];
+const faqs = [
+  { q: 'Which Minecraft edition does MineNode support?', a: 'MineNode is built around the Mineflayer runtime for Minecraft Java Edition. Compatibility depends on the server version and the Mineflayer protocol support available to the project.' },
+  { q: 'Can I control bots from my phone?', a: 'Yes. The interface adapts to phone, tablet and desktop layouts, including the bot list, console and control panel.' },
+  { q: 'Can I use Microsoft accounts?', a: 'The project includes a Microsoft device-code authentication flow for profiles configured to use Microsoft authentication.' },
+  { q: 'Are custom features executed directly in the main server process?', a: 'Custom feature packages use the project’s isolated feature runtime with permission checks and execution safeguards.' },
+  { q: 'Where can I get help or request more bot slots?', a: 'Sign in and use the Support option in the app. You can contact the administrators and request a bot-limit review.' },
+];
 
 export function LandingPage({ setCurrentTab }: LandingPageProps) {
   const { currentUser } = useAuth();
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const go = (tab: string) => { setCurrentTab(tab); setMobileOpen(false); };
+  const scrollTo = (id: string) => { document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }); setMobileOpen(false); };
 
   return (
-    <div className="min-h-screen bg-[#0c0d0e] text-neutral-100 flex flex-col">
-      {/* Hero Section */}
-      <section className="relative px-4 sm:px-6 lg:px-8 pt-20 pb-16 max-w-7xl mx-auto w-full">
-        <div className="max-w-3xl">
-          <div className="flex items-center gap-2 text-xs font-medium text-emerald-400 mb-4 tracking-wide uppercase">
-            <span>Minecraft Java Edition</span>
-            <span aria-hidden="true" className="text-neutral-600">·</span>
-            <span>Real Mineflayer Engine</span>
-            <span aria-hidden="true" className="text-neutral-600">·</span>
-            <span>Zero Mock Telemetry</span>
-          </div>
-          
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white mb-6 leading-tight">
-            Professional Minecraft bot hosting with authentic runtime controls.
-          </h1>
-          
-          <p className="text-lg text-neutral-400 mb-8 leading-relaxed max-w-2xl">
-            Deploy, supervise, and control Minecraft Java bots directly from your browser. Connect to real servers with live console streaming, bi-directional chat, movement coordination, and secure sandboxed custom features.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              onClick={() => setCurrentTab(currentUser ? 'dashboard' : 'register')}
-              className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-neutral-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer shadow-sm"
-            >
-              <span>{currentUser ? 'Open Bot Dashboard' : 'Deploy Your First Bot'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setCurrentTab('docs')}
-              className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-neutral-300 hover:text-white bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 rounded-lg transition-colors cursor-pointer"
-            >
-              <span>Read Architecture Specs</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Real Architecture Indicators Strip */}
-        <div className="mt-16 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-neutral-800/80 pt-8">
-          <div>
-            <div className="text-xs text-neutral-500 mb-1">Target Platform</div>
-            <div className="text-sm font-semibold text-neutral-200">Java Edition Only</div>
-            <div className="text-xs text-neutral-500">v1.8.x through 1.20.4+</div>
-          </div>
-          <div>
-            <div className="text-xs text-neutral-500 mb-1">Engine Core</div>
-            <div className="text-sm font-semibold text-neutral-200">Mineflayer Runtime</div>
-            <div className="text-xs text-neutral-500">Node.js worker process</div>
-          </div>
-          <div>
-            <div className="text-xs text-neutral-500 mb-1">Authentication</div>
-            <div className="text-sm font-semibold text-neutral-200">Cracked & Microsoft OAuth</div>
-            <div className="text-xs text-neutral-500">Passwordless device code</div>
-          </div>
-          <div>
-            <div className="text-xs text-neutral-500 mb-1">Real-Time Sync</div>
-            <div className="text-sm font-semibold text-neutral-200">WebSocket / Socket.IO</div>
-            <div className="text-xs text-neutral-500">Sub-100ms bidirectional pipe</div>
-          </div>
-        </div>
-      </section>
-
-      {/* Core Capabilities */}
-      <section className="px-4 sm:px-6 lg:px-8 py-16 max-w-7xl mx-auto w-full border-t border-neutral-800/60">
-        <div className="mb-12 max-w-2xl">
-          <div className="text-xs font-medium text-emerald-400 uppercase tracking-wider mb-2">Capabilities</div>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Built for operators who require actual server fidelity.
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-[#111315] border border-neutral-800/80 rounded-xl p-6">
-            <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-5">
-              <Terminal className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-semibold text-white mb-2">Live Console & Bi-directional Chat</h3>
-            <p className="text-sm text-neutral-400 leading-relaxed">
-              Stream raw protocol logs, connection state changes, and chat feeds directly from the Mineflayer instance. Execute native server commands and send chat messages in real time.
-            </p>
-          </div>
-
-          <div className="bg-[#111315] border border-neutral-800/80 rounded-xl p-6">
-            <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-5">
-              <Layers className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-semibold text-white mb-2">Live Inventory & Movement</h3>
-            <p className="text-sm text-neutral-400 leading-relaxed">
-              Inspect your bot's 36-slot Minecraft inventory in a live read-only layout. Issue genuine Mineflayer movement controls: forward, backward, strafe, jump, and sprint with virtual D-pad inputs.
-            </p>
-          </div>
-
-          <div className="bg-[#111315] border border-neutral-800/80 rounded-xl p-6">
-            <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-5">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-semibold text-white mb-2">Sandboxed ZIP Feature Packages</h3>
-            <p className="text-sm text-neutral-400 leading-relaxed">
-              Upload custom modular JavaScript features packaged as ZIP files. Features run in strictly isolated Node VM contexts with granular permissions, timeouts, and crash protection.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Technical Architecture Comparison */}
-      <section className="px-4 sm:px-6 lg:px-8 py-16 max-w-7xl mx-auto w-full border-t border-neutral-800/60">
-        <div className="bg-[#121417] border border-neutral-800 rounded-2xl p-6 sm:p-10">
-          <div className="max-w-2xl mb-8">
-            <div className="text-xs font-medium text-emerald-400 uppercase tracking-wider mb-2">Production Architecture</div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white mb-3">
-              Render-Ready & Future VPS Migration Designed
-            </h2>
-            <p className="text-sm text-neutral-400 leading-relaxed">
-              MineNode packages the entire web frontend, Express API routes, Socket.IO channels, and Mineflayer bot runtime within a unified, stateless server architecture.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div className="bg-[#16181b] p-4 rounded-xl border border-neutral-800 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-medium text-white mb-1">Official Microsoft OAuth Flow</div>
-                <div className="text-neutral-400 text-xs">Zero password exposure. Authenticate premium accounts via official device code prompts at microsoft.com/link.</div>
-              </div>
-            </div>
-            <div className="bg-[#16181b] p-4 rounded-xl border border-neutral-800 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-medium text-white mb-1">Server-Side Admin Enforcement</div>
-                <div className="text-neutral-400 text-xs">Admin privileges verified on every backend request. Frontend client checks are never trusted for authorization.</div>
-              </div>
-            </div>
-            <div className="bg-[#16181b] p-4 rounded-xl border border-neutral-800 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-medium text-white mb-1">Automated Reconnection Recovery</div>
-                <div className="text-neutral-400 text-xs">Configurable per-profile backoff logic gracefully reconnects after server restarts or network blips.</div>
-              </div>
-            </div>
-            <div className="bg-[#16181b] p-4 rounded-xl border border-neutral-800 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-medium text-white mb-1">Crash-Isolated Custom Features</div>
-                <div className="text-neutral-400 text-xs">Uploaded feature packages operate within memory boundaries; feature errors never crash the bot or server.</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="mt-auto border-t border-neutral-800/80 py-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
-        <div>
-          MineNode · Dedicated Minecraft Java Bot Hosting Platform
-        </div>
-        <div className="flex items-center gap-6">
-          <button onClick={() => setCurrentTab('docs')} className="hover:text-neutral-300 transition-colors">
-            Documentation
+    <div className="mn-site">
+      <header className="mn-public-nav">
+        <div className="mn-nav-inner">
+          <button className="mn-brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label="MineNode home">
+            <span className="mn-brand-mark"><Cpu size={19} /></span><span>Mine<span>Node</span></span>
           </button>
-          <a href="/health" target="_blank" rel="noopener noreferrer" className="hover:text-neutral-300 transition-colors flex items-center gap-1">
-            <span>Health Check</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <nav className="mn-desktop-links" aria-label="Main navigation">
+            <button onClick={() => scrollTo('features')}>Features</button><button onClick={() => scrollTo('how-it-works')}>How it works</button><button onClick={() => scrollTo('pricing')}>Plans</button><button onClick={() => scrollTo('faq')}>FAQ</button>
+          </nav>
+          <div className="mn-nav-actions">
+            <button className="mn-nav-login" onClick={() => go(currentUser ? 'dashboard' : 'login')}>{currentUser ? 'Dashboard' : 'Sign in'}</button>
+            <button className="mn-button mn-button-small" onClick={() => go(currentUser ? 'dashboard' : 'register')}>{currentUser ? 'Open app' : 'Get started'} <ArrowRight size={15} /></button>
+            <button className="mn-mobile-toggle" aria-label="Toggle menu" onClick={() => setMobileOpen(v => !v)}>{mobileOpen ? <X /> : <Menu />}</button>
+          </div>
         </div>
-      </footer>
+        {mobileOpen && <nav className="mn-mobile-menu"><button onClick={() => scrollTo('features')}>Features</button><button onClick={() => scrollTo('how-it-works')}>How it works</button><button onClick={() => scrollTo('pricing')}>Plans</button><button onClick={() => scrollTo('faq')}>FAQ</button></nav>}
+      </header>
+
+      <main>
+        <section className="mn-hero mn-container">
+          <div className="mn-hero-copy">
+            <div className="mn-eyebrow"><span className="mn-live-dot" /> MINECRAFT BOT CONTROL PLATFORM</div>
+            <h1>Keep your Minecraft bots <span>in motion.</span></h1>
+            <p className="mn-hero-lead">One clear control room to deploy, monitor and manage your Minecraft Java bots. Real runtime controls, live activity and powerful tools—right from your browser.</p>
+            <div className="mn-hero-actions"><button className="mn-button" onClick={() => go(currentUser ? 'dashboard' : 'register')}>Launch your workspace <ArrowRight size={17} /></button><button className="mn-button mn-button-quiet" onClick={() => go('docs')}>Explore documentation</button></div>
+            <div className="mn-trust-line"><span><Check size={14} /> Real Mineflayer runtime</span><span><Check size={14} /> Live control channel</span><span><Check size={14} /> Mobile-ready dashboard</span></div>
+          </div>
+          <div className="mn-hero-visual" aria-label="MineNode control panel preview">
+            <div className="mn-orbit mn-orbit-one" /><div className="mn-orbit mn-orbit-two" />
+            <div className="mn-preview-card">
+              <div className="mn-preview-top"><div><span className="mn-window-dots">● ● ●</span><b>Fleet overview</b></div><span className="mn-preview-live"><i /> LIVE</span></div>
+              <div className="mn-preview-greeting">Your workspace <span>↗</span></div>
+              <div className="mn-preview-stats"><div><span>Active bots</span><strong>—</strong><small>Live fleet count</small></div><div><span>Fleet health</span><strong className="mn-gradient-text">Live</strong><small>Runtime status</small></div></div>
+              <div className="mn-preview-bot"><span className="mn-bot-icon"><Bot size={18} /></span><div><b>Bot profiles</b><small>Manage connections and settings</small></div><span className="mn-preview-arrow">↗</span></div>
+              <div className="mn-preview-console"><div><span className="mn-console-dot" /> Runtime console <small>STREAM</small></div><code><i>$</i> waiting for live events<span className="mn-cursor">_</span></code></div>
+            </div>
+            <div className="mn-float-chip mn-chip-top"><Zap size={15} /> Real-time controls</div><div className="mn-float-chip mn-chip-bottom"><ShieldCheck size={15} /> Permission-aware</div>
+          </div>
+        </section>
+
+        <section className="mn-proof-strip"><div className="mn-container mn-proof-grid"><div><strong>01</strong><span>Configure a bot profile</span></div><div><strong>02</strong><span>Connect to your server</span></div><div><strong>03</strong><span>Monitor and control live</span></div><div className="mn-proof-note"><span className="mn-live-dot" /> Built around real runtime events</div></div></section>
+
+        <section className="mn-section mn-container" id="features">
+          <div className="mn-section-heading"><div className="mn-eyebrow">CONTROL WITHOUT THE CHAOS</div><h2>Everything you need to run your <span>bot fleet.</span></h2><p>Purpose-built tools for the moments that matter—from first connection to day-to-day operations.</p></div>
+          <div className="mn-feature-grid">{features.map(({ icon: Icon, title, text }, i) => <article className={`mn-feature-card ${i === 0 ? 'mn-feature-highlight' : ''}`} key={title}><div className="mn-feature-icon"><Icon size={20} /></div><span className="mn-feature-index">0{i + 1}</span><h3>{title}</h3><p>{text}</p><div className="mn-feature-line" /></article>)}</div>
+        </section>
+
+        <section className="mn-section mn-how-section" id="how-it-works"><div className="mn-container"><div className="mn-section-heading"><div className="mn-eyebrow">A SIMPLE WORKFLOW</div><h2>From setup to <span>server-side.</span></h2><p>Get your bot configured and keep its activity visible from one workspace.</p></div><div className="mn-steps"><article><div className="mn-step-number">01</div><div className="mn-step-icon"><Server /></div><h3>Create a profile</h3><p>Enter the server connection details and choose the authentication method for your bot.</p></article><article><div className="mn-step-number">02</div><div className="mn-step-icon"><Zap /></div><h3>Connect your bot</h3><p>Start the profile and follow its connection state, authentication prompts and runtime output.</p></article><article><div className="mn-step-number">03</div><div className="mn-step-icon"><Gauge /></div><h3>Manage the session</h3><p>Use the console, movement controls, schedules and feature tools to manage the live session.</p></article></div></div></section>
+
+        <section className="mn-section mn-container" id="pricing"><div className="mn-section-heading"><div className="mn-eyebrow">ACCESS & CAPACITY</div><h2>Clear controls. <span>No made-up tiers.</span></h2><p>Bot capacity and available access are managed by your MineNode account and platform administrators.</p></div><div className="mn-pricing-layout"><div className="mn-pricing-main"><div className="mn-pricing-label"><span className="mn-live-dot" /> ACCOUNT-BASED ACCESS</div><h3>Your workspace, your fleet.</h3><p>Sign in to see the bot slots assigned to your account. Need additional capacity? Send a request directly to the administrators from the dashboard.</p><button className="mn-button" onClick={() => go(currentUser ? 'dashboard' : 'register')}>{currentUser ? 'View your capacity' : 'Create an account'} <ArrowRight size={16} /></button></div><div className="mn-pricing-includes"><h4>Included platform capabilities</h4>{['Bot profile management','Live console and in-game chat','Inventory and movement controls','Schedules and reconnect settings','Custom feature packages','Account support and admin review'].map(x => <div key={x}><Check size={16} />{x}</div>)}</div></div></section>
+
+        <section className="mn-section mn-faq-section" id="faq"><div className="mn-container mn-faq-layout"><div className="mn-section-heading"><div className="mn-eyebrow">GOOD TO KNOW</div><h2>Questions, <span>answered.</span></h2><p>Quick details about the platform and how its tools work.</p><button className="mn-text-link" onClick={() => go('docs')}>Read the documentation <ArrowRight size={15} /></button></div><div className="mn-faq-list">{faqs.map((faq, i) => <article className={`mn-faq-item ${openFaq === i ? 'is-open' : ''}`} key={faq.q}><button aria-expanded={openFaq === i} onClick={() => setOpenFaq(openFaq === i ? null : i)}><span>{faq.q}</span><ChevronDown size={18} /></button>{openFaq === i && <p>{faq.a}</p>}</article>)}</div></div></section>
+      </main>
+
+      <footer className="mn-footer"><div className="mn-container"><div className="mn-footer-top"><div className="mn-footer-brand"><div className="mn-brand"><span className="mn-brand-mark"><Cpu size={19} /></span><span>Mine<span>Node</span></span></div><p>A focused control room for Minecraft Java bot operations.</p></div><div className="mn-footer-col"><b>Platform</b><button onClick={() => scrollTo('features')}>Features</button><button onClick={() => scrollTo('how-it-works')}>How it works</button><button onClick={() => go('register')}>Get started</button></div><div className="mn-footer-col"><b>Resources</b><button onClick={() => go('docs')}>Documentation</button><button onClick={() => go('features')}>Feature library</button><button onClick={() => scrollTo('faq')}>FAQ</button></div><div className="mn-footer-col"><b>Workspace</b><button onClick={() => go('login')}>Sign in</button><button onClick={() => go('dashboard')}>Dashboard</button><button onClick={() => go('register')}>Create account</button></div></div><div className="mn-footer-bottom"><span>© {new Date().getFullYear()} MineNode. All rights reserved.</span><span>Built for Minecraft Java operators.</span></div></div></footer>
     </div>
   );
 }
