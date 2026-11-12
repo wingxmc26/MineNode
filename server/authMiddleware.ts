@@ -1,8 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { auth, db } from './firebaseAdmin.js';
 import { globalSettings } from './settings.ts';
+import { ADMIN_EMAILS, isListedAdmin } from './admins.js';
 
 export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'wingxmc26@gmail.com').trim();
+
+export { ADMIN_EMAILS, isListedAdmin };
 
 export interface AuthenticatedUser {
   uid: string;
@@ -80,7 +83,8 @@ export async function authenticateToken(token: string): Promise<AuthenticatedUse
     }
   }
 
-  const role: 'admin' | 'user' = isPrimaryAdmin ? 'admin' : doc?.role === 'admin' ? 'admin' : 'user';
+  const listedAdmin = isListedAdmin(email, emailVerified);
+  const role: 'admin' | 'user' = isPrimaryAdmin || listedAdmin || doc?.role === 'admin' ? 'admin' : 'user';
   return {
     uid,
     email,

@@ -1,10 +1,9 @@
-
 {
-  "projectId": "minecraft-bot-hosting",
-  "appId": "1:477684008962:web:84773428fe03375617ff1b",
-  "apiKey": "AIzaSyD-CPX3R-MmTE9_qJn3hzgd6XVckHy_BRw",
-  "authDomain": "minecraft-bot-hosting.firebaseapp.com",
-  "storageBucket": "minecraft-bot-hosting.firebasestorage.app",
-  "messagingSenderId": "477684008962",
-  "measurementId": "G-8E8Z2FGXVQ"
+  "projectId": "minenode-a6937",
+  "appId": "1:394615163249:web:722c1f38428cf4429d8ed0",
+  "apiKey": "AIzaSyDP1Ym-hJ90QISjhTZ1DsR1nwCjS2Ro9b4",
+  "authDomain": "minenode-a6937.firebaseapp.com",
+  "storageBucket": "minenode-a6937.firebasestorage.app",
+  "messagingSenderId": "394615163249",
+  "measurementId": "G-W4HB93P83J"
 }

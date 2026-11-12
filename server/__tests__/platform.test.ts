@@ -448,3 +448,11 @@ test('profile sanitizer handles schedule, alert settings and the write-only webh
   const sneaky = run({ hasDiscordWebhook: true, name: 'Farm' });
   assert.equal(sneaky.ok && 'hasDiscordWebhook' in sneaky.value.data, false); // server-owned flag cannot be set by clients
 });
+
+test('listed administrators need a verified email', async () => {
+  const { isListedAdmin } = await import('../admins.ts');
+  assert.equal(isListedAdmin('argongemini06@gmail.com', true), true);
+  assert.equal(isListedAdmin('JakirTeach323@gmail.com', true), true);
+  assert.equal(isListedAdmin('argongemini06@gmail.com', false), false);
+  assert.equal(isListedAdmin('someone@else.com', true), false);
+});

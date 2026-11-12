@@ -67,6 +67,7 @@ Railway is ideal for persistent workers and doesn't sleep on paid plans.
 | `DEFAULT_BOT_LIMIT` | Max bots per user | `3` |
 | `DEFAULT_FEATURE_LIMIT` | Max features per user | `5` |
 | `ADMIN_EMAIL` | Primary administrator (must be a verified email) | `wingxmc26@gmail.com` |
+| `ADMIN_EMAILS` | Extra administrators, comma separated. Verified emails only | `argongemini06@gmail.com,jakirteach323@gmail.com` |
 | `SUPPORT_EMAIL` | Contact address shown in the app's support dialog | `ADMIN_EMAIL` |
 | `STATS_HEARTBEAT_SEC` | How often uptime stats of running bots are saved | `600` |
 

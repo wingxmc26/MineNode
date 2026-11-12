@@ -16,6 +16,7 @@ import {
   authenticateToken,
   invalidateUserCache,
   ADMIN_EMAIL,
+  isListedAdmin,
   AuthenticatedUser,
 } from './server/authMiddleware.js';
 import { globalSettings, sanitizeSettingsPatch, publicSettingsView } from './server/settings.ts';
@@ -743,7 +744,7 @@ app.get('/api/auth/me', verifyAuthToken, ah(async (req, res) => {
   } else {
     profile = userDoc.data() as Record<string, any>;
     const patch: Record<string, any> = { lastLoginAt: nowIso() };
-    if (user.isPrimaryAdmin && profile.role !== 'admin') patch.role = 'admin';
+    if ((user.isPrimaryAdmin || isListedAdmin(user.email, user.emailVerified)) && profile.role !== 'admin') patch.role = 'admin';
     if (user.email && profile.email !== user.email) patch.email = user.email;
     await userRef.update(patch);
     profile = { ...profile, ...patch };
