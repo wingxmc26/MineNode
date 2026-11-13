@@ -1,83 +1,55 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ---------------------------------------------------------------------
-    // MineNode security model
-    //
-    // ALL writes go through the MineNode server (Firebase Admin SDK, which
-    // bypasses these rules). That lets the server validate input, encrypt
-    // secrets, enforce limits and write audit logs. The browser may only READ
-    // documents that belong to the signed-in user; everything is denied by
-    // default (no catch-all rule is needed).
-    //
-    //   users/{uid}            self or admin read
-    //   botProfiles/{id}       owner or admin read (no secrets are stored here)
-    //   features/{id}          owner, admin, or approved-public read
-    //   activityLogs/{id}      owner or admin read
-    //   systemSettings/{id}    signed-in read
-    //   botSecrets/{id}        server only (encrypted credentials)
-    //   botStats/{id}          server only (availability history, served through the API)
-    //   supportRequests/{id}   server only (served through the API)
-    // ---------------------------------------------------------------------
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
+    // The MineNode app reads and writes ONLY through the backend (Firebase Admin SDK bypasses these rules).
+    // These rules are defense in depth for any direct client access:
+    // clients may only READ their own data and can never write roles, plans or limits.
 
-    function isAdmin() {
-      return isSignedIn() &&
-             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
 
-    match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
       allow write: if false;
     }
 
-    match /botProfiles/{profileId} {
-      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      // Queries must filter on userId == auth.uid (or be run by an admin).
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    match /bots/{botId} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow write: if false;
     }
 
-    match /features/{featureId} {
-      allow get: if isSignedIn() && (
-        resource.data.userId == request.auth.uid ||
-        (resource.data.isPublic == true && resource.data.status == 'approved') ||
-        isAdmin()
-      );
-      allow list: if isSignedIn() && (
-        resource.data.userId == request.auth.uid ||
-        (resource.data.isPublic == true && resource.data.status == 'approved') ||
-        isAdmin()
-      );
-      allow write: if false;
-    }
-
-    match /activityLogs/{logId} {
-      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow write: if false;
-    }
-
-    match /systemSettings/{settingId} {
-      allow read: if isSignedIn();
-      allow write: if false;
-    }
-
-    match /botSecrets/{profileId} {
+    // Holds secrets such as AuthMe passwords. Never readable from a client, not even by the owner.
+    match /botSecrets/{botId} {
       allow read, write: if false;
     }
 
-    match /botStats/{profileId} {
-      allow read, write: if false;
+    match /botLogs/{logId} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow write: if false;
     }
 
-    match /supportRequests/{requestId} {
-      allow read, write: if false;
+    match /installedFeatures/{id} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow write: if false;
     }
+
+    match /features/{id} {
+      allow read: if signedIn() && (resource.data.status == 'approved' || resource.data.authorId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /categories/{id} { allow read: if signedIn(); allow write: if false; }
+    match /plans/{id} { allow read: if true; allow write: if false; }
+    match /announcements/{id} { allow read: if signedIn(); allow write: if false; }
+    match /tickets/{id} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+    match /auditLogs/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /config/{id} { allow read: if isAdmin(); allow write: if false; }
+
+    match /{document=**} { allow read, write: if false; }
   }
 }
