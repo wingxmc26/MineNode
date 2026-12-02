@@ -292,7 +292,6 @@ export interface BotStatsSummary {
 export type AnnouncementLevel = 'info' | 'warning' | 'success';
 
 export interface PublicSettings {
-  allowRegistrations: boolean;
   allowPublicSubmissions: boolean;
   supportEmail: string;
   announcement: { level: AnnouncementLevel; message: string } | null;
@@ -305,7 +304,6 @@ export interface AdminSettings {
   defaultFeatureLimit: number;
   maxTotalBots: number;
   allowPublicSubmissions: boolean;
-  allowRegistrations: boolean;
   announcementEnabled: boolean;
   announcementLevel: AnnouncementLevel;
   announcementMessage: string;

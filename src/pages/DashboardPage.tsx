@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Play, Plus, Square } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Play, Plus, Square, Download, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
 import { useBot } from '../context/BotContext.js';
 import { useToast } from '../context/ToastContext.js';
@@ -29,7 +29,8 @@ const store = {
 type DrawerState = (DrawerTarget & { nonce: number }) | null;
 
 export function DashboardPage({ setCurrentTab }: DashboardPageProps) {
-  const { account, currentUser } = useAuth();
+  const { account, currentUser, authFetch } = useAuth();
+  const importInput = useRef<HTMLInputElement>(null);
   const {
     profiles, activeStates, fleetStats, startBot, stopBot, restartBot, duplicateProfile, deleteProfile,
     bulkAction, setSelectedProfileId, refreshFleetStats,
@@ -159,6 +160,9 @@ export function DashboardPage({ setCurrentTab }: DashboardPageProps) {
     alerts: profiles.some((p) => p.notifications?.discordEnabled),
   };
   const openFirst = (tab: DrawerTab) => { if (profiles[0]) openDrawer(profiles[0].id, tab); };
+  const exportConfigs = async () => { try { const r=await authFetch('/api/profiles/export'); if(!r.ok)throw new Error('Export failed'); const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='minenode-bot-configs.json'; a.click(); URL.revokeObjectURL(url); toast.success('Bot configurations exported'); } catch(e:any){toast.error(e.message||'Could not export configurations');} };
+  const importConfigs = async (file?:File) => { if(!file)return; try { const parsed=JSON.parse(await file.text()); const r=await authFetch('/api/profiles/import',{method:'POST',body:JSON.stringify(parsed)}); const d=await r.json(); if(!r.ok)throw new Error(d.error||'Import failed'); toast.success('Configuration import finished',`${d.results?.filter((x:any)=>x.success).length||0} imported`); window.location.reload(); } catch(e:any){toast.error(e.message||'Could not import configurations');} finally { if(importInput.current)importInput.current.value=''; } };
+
 
   const total = profiles.length;
   const summary =
@@ -178,6 +182,9 @@ export function DashboardPage({ setCurrentTab }: DashboardPageProps) {
           <p className="mt-1 text-sm text-ink-2" aria-live="polite">{summary}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <input ref={importInput} type="file" accept="application/json,.json" className="hidden" onChange={e=>void importConfigs(e.target.files?.[0])}/>
+          <button type="button" className="btn btn-secondary" onClick={()=>void exportConfigs()}><Download className="h-4 w-4"/>Export</button>
+          <button type="button" className="btn btn-secondary" onClick={()=>importInput.current?.click()}><Upload className="h-4 w-4"/>Import</button>
           {total > 1 && (
             <>
               <button type="button" className="btn btn-secondary" disabled={bulkBusy || counts.running === total} onClick={() => runBulk('start')}>

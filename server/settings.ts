@@ -1,9 +1,8 @@
-/** Platform-wide settings (persisted to Firestore `systemSettings/global` by server.ts). */
+/** Platform-wide settings (persisted to the local workspace store `systemSettings/global` by server.ts). */
 export const globalSettings = {
   defaultBotLimit: Number(process.env.DEFAULT_BOT_LIMIT) || 3,
   defaultFeatureLimit: Number(process.env.DEFAULT_FEATURE_LIMIT) || 5,
   allowPublicSubmissions: true,
-  allowRegistrations: true,
   maxTotalBots: Number(process.env.MAX_TOTAL_BOTS) || 200,
   /** Banner shown to every signed-in user (set by an administrator). */
   announcementEnabled: false,
@@ -13,7 +12,7 @@ export const globalSettings = {
   maintenanceMode: false,
   maintenanceMessage: 'MineNode is in maintenance. Bots that are already running are not affected.',
   /** Shown to users who need help. Defaults to the primary administrator. */
-  supportEmail: (process.env.SUPPORT_EMAIL || process.env.ADMIN_EMAIL || 'wingxmc26@gmail.com').trim(),
+  supportEmail: (process.env.SUPPORT_EMAIL || '').trim(),
 };
 export type GlobalSettings = typeof globalSettings;
 
@@ -50,7 +49,7 @@ export function sanitizeSettingsPatch(
     if (v === undefined) return { ok: false, error: `"${key}" must be a whole number between ${min} and ${max}.` };
     patch[key] = v;
   }
-  for (const key of ['allowPublicSubmissions', 'allowRegistrations', 'announcementEnabled', 'maintenanceMode'] as const) {
+  for (const key of ['allowPublicSubmissions', 'announcementEnabled', 'maintenanceMode'] as const) {
     if (b[key] === undefined) continue;
     if (typeof b[key] !== 'boolean') return { ok: false, error: `"${key}" must be true or false.` };
     patch[key] = b[key];
@@ -69,7 +68,7 @@ export function sanitizeSettingsPatch(
   }
   if (b.supportEmail !== undefined) {
     const v = cleanLine(b.supportEmail, 254);
-    if (!v || !EMAIL_RE.test(v)) return { ok: false, error: 'Support email is not a valid address.' };
+    if (v && !EMAIL_RE.test(v)) return { ok: false, error: 'Support email is not a valid address.' };
     patch.supportEmail = v;
   }
 
@@ -86,8 +85,7 @@ export function sanitizeSettingsPatch(
 /** What signed-out and signed-in clients may know. Never include anything sensitive here. */
 export function publicSettingsView(s: GlobalSettings = globalSettings) {
   return {
-    allowRegistrations: s.allowRegistrations,
-    allowPublicSubmissions: s.allowPublicSubmissions,
+        allowPublicSubmissions: s.allowPublicSubmissions,
     supportEmail: s.supportEmail,
     announcement: s.announcementEnabled && s.announcementMessage ? { level: s.announcementLevel, message: s.announcementMessage } : null,
     maintenance: { enabled: s.maintenanceMode, message: s.maintenanceMessage },

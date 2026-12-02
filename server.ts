@@ -6,6 +6,7 @@ import os from 'os';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 import { botManager, type BotLifecycleEvent } from './server/botManager.js';
@@ -15,8 +16,6 @@ import {
   requireAdmin,
   authenticateToken,
   invalidateUserCache,
-  ADMIN_EMAIL,
-  isListedAdmin,
   AuthenticatedUser,
 } from './server/authMiddleware.js';
 import { globalSettings, sanitizeSettingsPatch, publicSettingsView } from './server/settings.ts';
@@ -24,19 +23,24 @@ import { assertPublicHost } from './server/netGuard.ts';
 import { rateLimit } from './server/rateLimit.ts';
 import { encryptSecret, decryptSecret } from './server/secrets.ts';
 import { sanitizeProfileInput } from './server/profiles.ts';
-import { createAdminRouter } from './server/adminRoutes.ts';
 import { StatsStore, type BotStats } from './server/stats.ts';
 import { BotScheduler } from './server/scheduler.ts';
 import { NotifyThrottle, buildDiscordPayload, sendDiscord, shouldNotify, validateDiscordWebhookUrl } from './server/notify.ts';
 import { MAX_OPEN_REQUESTS, LIMIT_FIELD, validateSupportInput, validateResolution } from './server/support.ts';
 import { isInWindow } from './src/lib/schedule.ts';
 import { CustomFeature, ActivityLog, BotProfile, SupportRequest, NotificationSettings } from './src/types.js';
-import { db, auth, storage, FieldValue } from './server/firebaseAdmin.js';
+import { db, storage, FieldValue, workspaceIdFor } from './server/localStore.js';
+import { issueSession } from './server/authMiddleware.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+if (process.env.NODE_ENV === 'production') {
+  const missing = ['ACCESS_CODES','MASTER_ADMIN_CODE','SESSION_SECRET','WORKSPACE_ID_SECRET','SECRETS_KEY'].filter((k)=>!(process.env[k]||'').trim());
+  if (missing.length) throw new Error(`Missing required Railway Variables: ${missing.join(', ')}`);
+  if ((process.env.SESSION_SECRET || '').length < 32 || (process.env.WORKSPACE_ID_SECRET || '').length < 32 || (process.env.SECRETS_KEY || '').length < 32) throw new Error('SESSION_SECRET, WORKSPACE_ID_SECRET and SECRETS_KEY must each contain at least 32 characters.');
+}
 const MAX_PROFILES_PER_USER = Number(process.env.MAX_PROFILES_PER_USER) || 25;
 const AUTH_CACHE_DIR = process.env.AUTH_CACHE_DIR || path.resolve(process.cwd(), '.auth-cache');
 const allowedOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -73,14 +77,14 @@ const ah = (fn: (req: Request, res: Response, next: NextFunction) => any) =>
 
 // ----------------------------------------------------------------------------
 // Default (system) features. Bump `version` whenever the code changes so the
-// stored copy in Firestore is refreshed on boot.
+// stored copy in local store is refreshed on boot.
 // ----------------------------------------------------------------------------
 const stamp = nowIso();
 const defaultFeatures: CustomFeature[] = [
   {
     id: 'feat-auto-greet',
     userId: 'system',
-    authorEmail: ADMIN_EMAIL,
+    authorEmail: 'system@minenode.internal',
     name: 'Auto-Greeter',
     description: 'Greets players when they join the Minecraft server and responds politely.',
     version: '1.1.0',
@@ -104,7 +108,7 @@ const defaultFeatures: CustomFeature[] = [
   {
     id: 'feat-status-reporter',
     userId: 'system',
-    authorEmail: ADMIN_EMAIL,
+    authorEmail: 'system@minenode.internal',
     name: 'Status Broadcast',
     description: 'Answers player !status chat queries with coordinates and current dimension.',
     version: '1.1.0',
@@ -129,7 +133,7 @@ const defaultFeatures: CustomFeature[] = [
   {
     id: 'feat-auto-login',
     userId: 'system',
-    authorEmail: ADMIN_EMAIL,
+    authorEmail: 'system@minenode.internal',
     name: 'Auto-Login System (AuthMe / nLogin)',
     description: 'Detects server authentication prompts (/login, /register) after the bot joins and answers them. The password is stored encrypted and never shown again.',
     version: '1.1.0',
@@ -217,9 +221,9 @@ async function initializeFeatures() {
         featuresStore.set(f.id, next);
       }
     }
-    console.log(`Loaded ${featuresStore.size} features from Firestore.`);
+    console.log(`Loaded ${featuresStore.size} features from local store.`);
   } catch (error: any) {
-    console.warn('[Features] Could not load features from Firestore, using defaults only:', error.message);
+    console.warn('[Features] Could not load features from local store, using defaults only:', error.message);
     for (const f of defaultFeatures) if (!featuresStore.has(f.id)) featuresStore.set(f.id, f);
   }
 }
@@ -326,7 +330,7 @@ async function setProfileStatus(profileId: string, status: 'running' | 'stopped'
     if (status === 'running') patch.lastHeartbeat = nowIso();
     await db.collection('botProfiles').doc(profileId).update(patch);
   } catch (e: any) {
-    console.warn('[Persistence] Failed to update bot status in Firestore:', e.message);
+    console.warn('[Persistence] Failed to update bot status in local store:', e.message);
   }
 }
 
@@ -487,11 +491,11 @@ async function loadSchedules() {
   }
 }
 
-/** Removes a feature everywhere: memory, Firestore, Storage, running bots and profiles that use it. */
+/** Removes a feature everywhere: memory, local store, Storage, running bots and profiles that use it. */
 async function deleteFeatureEverywhere(feat: CustomFeature) {
   featuresStore.delete(feat.id);
   botManager.unloadFeatureEverywhere(feat.id);
-  try { await db.collection('features').doc(feat.id).delete(); } catch (e: any) { console.warn('[Features] Firestore delete failed:', e.message); }
+  try { await db.collection('features').doc(feat.id).delete(); } catch (e: any) { console.warn('[Features] local store delete failed:', e.message); }
   if (feat.storagePath) {
     try { await storage.bucket().file(feat.storagePath).delete({ ignoreNotFound: true }); } catch { /* best effort */ }
   }
@@ -684,6 +688,7 @@ const chatLimiter = rateLimit({ windowMs: 10_000, max: 15, message: 'You are sen
 const moveLimiter = rateLimit({ windowMs: 10_000, max: 150 });
 const startLimiter = rateLimit({ windowMs: 60_000, max: 20, message: 'Too many start/stop requests. Please wait a moment.' });
 const uploadLimiter = rateLimit({ windowMs: 3_600_000, max: 20, message: 'Upload limit reached. Try again later.' });
+const accessLimiter = rateLimit({ windowMs: 15 * 60_000, max: 12, message: 'Too many access attempts. Try again later.' });
 app.use('/api', apiLimiter);
 
 // ----------------------------------------------------------------------------
@@ -712,58 +717,28 @@ app.get('/api/system/metrics', verifyAuthToken, requireAdmin, (_req, res) => {
 // ----------------------------------------------------------------------------
 // Auth / profile sync
 // ----------------------------------------------------------------------------
-app.get('/api/auth/me', verifyAuthToken, ah(async (req, res) => {
-  const user = req.user!;
-  const userRef = db.collection('users').doc(user.uid);
-  const userDoc = await userRef.get();
-
-  let profile: Record<string, any>;
-  if (!userDoc.exists) {
-    if (!globalSettings.allowRegistrations && !user.isPrimaryAdmin) {
-      // Registrations are closed: remove the just-created auth account so no orphan is left behind.
-      try { await auth.deleteUser(user.uid); } catch { /* ignore */ }
-      return res.status(403).json({ error: 'New registrations are currently closed by the administrators.' });
-    }
-    let displayName = user.email.split('@')[0] || 'User';
-    try { displayName = (await auth.getUser(user.uid)).displayName || displayName; } catch { /* ignore */ }
-    profile = {
-      uid: user.uid,
-      email: user.email,
-      displayName,
-      role: user.role,
-      botLimit: user.botLimit,
-      featureLimit: user.featureLimit,
-      isSuspended: false,
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-      lastLoginAt: nowIso(),
-    };
-    await userRef.set(profile);
-    invalidateUserCache(user.uid);
-    recordActivity(user.uid, user.email, 'Profile Created', 'user', 'New user profile initialized.');
-  } else {
-    profile = userDoc.data() as Record<string, any>;
-    const patch: Record<string, any> = { lastLoginAt: nowIso() };
-    if ((user.isPrimaryAdmin || isListedAdmin(user.email, user.emailVerified)) && profile.role !== 'admin') patch.role = 'admin';
-    if (user.email && profile.email !== user.email) patch.email = user.email;
-    await userRef.update(patch);
-    profile = { ...profile, ...patch };
-    if (patch.role || patch.email) invalidateUserCache(user.uid);
-  }
-
-  res.json({
-    uid: user.uid,
-    email: user.email,
-    displayName: profile.displayName,
-    role: user.role,
-    botLimit: user.botLimit,
-    featureLimit: user.featureLimit,
-    isSuspended: !!profile.isSuspended,
-    emailVerified: user.emailVerified,
-    createdAt: profile.createdAt,
-    activeBotsCount: botManager.getUserActiveCount(user.uid),
-  });
+app.post('/api/access/login', accessLimiter, ah(async (req, res) => {
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!code || code.length > 256) return res.status(400).json({ error: 'Enter a valid access code.' });
+  const master = (process.env.MASTER_ADMIN_CODE || '').trim();
+  const codes = (process.env.ACCESS_CODES || '').split(',').map((v:string)=>v.trim()).filter(Boolean);
+  const same = (a:string,b:string) => { const x=Buffer.from(a), y=Buffer.from(b); return x.length===y.length && crypto.timingSafeEqual(x,y); };
+  const isMaster = !!master && same(code, master);
+  const validCode = codes.find((v:string)=>same(code,v));
+  if (!isMaster && !validCode) { recordActivity('security-attempts','Access Gate','Rejected Access Code','security',`Rejected access attempt from ${String(req.ip||'unknown').slice(0,80)}`).catch(()=>{}); return res.status(401).json({ error: 'Invalid or disabled access code.' }); }
+  const workspaceId = isMaster ? 'master' : workspaceIdFor(validCode!);
+  const uid = isMaster ? 'master-admin' : workspaceId;
+  const ref = db.collection('workspaces').doc(workspaceId);
+  const snap = await ref.get();
+  const old = snap.exists ? snap.data() : {};
+  if (old?.active === false) return res.status(403).json({ error: 'This workspace has been disabled by the administrator.' });
+  const account = { uid, email: isMaster ? 'master@minenode.local' : '', displayName: isMaster ? 'Master Admin' : (old?.name || 'Workspace'), workspaceName: isMaster ? 'Master Admin' : (old?.name || 'Workspace'), role: isMaster ? 'admin' : 'user', isPrimaryAdmin: isMaster, workspaceId, accessCodeId: isMaster ? workspaceIdFor(master) : workspaceId, botLimit: 999, featureLimit: 999 };
+  await ref.set({ ...old, id:workspaceId, name:account.workspaceName, isMaster, active:true, lastAccessAt:nowIso(), createdAt:old?.createdAt||nowIso() });
+  const token = issueSession({ ...account, emailVerified:true } as AuthenticatedUser);
+  recordActivity(uid, account.email, 'Workspace Access','security',`${isMaster?'Master admin':'Workspace'} accessed MineNode`).catch(()=>{});
+  res.json({ token, account });
 }));
+app.get('/api/access/me', verifyAuthToken, (req,res)=>res.json({ ...req.user, displayName:req.user!.workspaceName }));
 
 app.get('/api/settings/public', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -777,6 +752,8 @@ app.get('/api/profiles', verifyAuthToken, ah(async (req, res) => {
   const snap = await db.collection('botProfiles').where('userId', '==', req.user!.uid).get();
   res.json(snap.docs.map((d: any) => ({ ...d.data(), id: d.id })));
 }));
+
+app.get('/api/profiles/export', verifyAuthToken, ah(async (req,res)=>{ const snap=await db.collection('botProfiles').where('userId','==',req.user!.uid).get(); const profiles=snap.docs.map((d:any)=>{const v=d.data(); return {...v,id:d.id,hasLoginPassword:!!v.hasLoginPassword,hasDiscordWebhook:!!v.hasDiscordWebhook};}); res.setHeader('Content-Disposition','attachment; filename=minenode-bot-configs.json'); res.json({format:'minenode-bot-configs',version:1,exportedAt:nowIso(),profiles}); }));
 
 async function writeProfile(
   user: AuthenticatedUser,
@@ -868,6 +845,8 @@ async function writeProfile(
 
   return { status: 200, body: { success: true, id: profileId, profile: { ...doc, id: profileId }, restartRequired } };
 }
+
+app.post('/api/profiles/import', verifyAuthToken, ah(async (req,res)=>{ const profiles=req.body?.profiles; if(!Array.isArray(profiles)||profiles.length>25)return res.status(400).json({error:'profiles must be an array of up to 25 bot configurations.'}); const results=[]; for(const profile of profiles){ const safe={...profile}; delete safe.id; delete safe.userId; delete safe.status; delete safe.hasLoginPassword; delete safe.hasDiscordWebhook; delete safe.featureSecretKeys; delete safe.loginPassword; delete safe.discordWebhookUrl; const r=await writeProfile(req.user!,null,safe); results.push(r.status===200?{success:true,id:r.body.id}:{success:false,error:r.body.error}); } res.json({success:results.every(x=>x.success),results}); }));
 
 app.post('/api/profiles', verifyAuthToken, ah(async (req, res) => {
   const r = await writeProfile(req.user!, null, req.body);
@@ -1308,9 +1287,10 @@ admin.get('/overview', ah(async (_req, res) => {
   const all = botManager.getAllActiveBots();
   let totalUsers = 0, suspendedUsers = 0, adminUsers = 0, totalProfiles = 0, openSupportRequests = 0;
   try {
-    totalUsers = (await db.collection('users').count().get()).data().count;
-    suspendedUsers = (await db.collection('users').where('isSuspended', '==', true).count().get()).data().count;
-    adminUsers = (await db.collection('users').where('role', '==', 'admin').count().get()).data().count;
+    const workspaces = await db.collection('workspaces').get();
+    totalUsers = workspaces.size;
+    suspendedUsers = workspaces.docs.filter((d:any)=>d.data()?.active===false).length;
+    adminUsers = 1;
     totalProfiles = (await db.collection('botProfiles').count().get()).data().count;
     openSupportRequests = (await db.collection('supportRequests').where('status', '==', 'open').count().get()).data().count;
   } catch { /* directory unavailable */ }
@@ -1324,15 +1304,9 @@ admin.get('/overview', ah(async (_req, res) => {
   });
 }));
 
-admin.use('/users', createAdminRouter({
-  db, auth, botManager, featuresStore, ah, recordActivity,
-  getActivity: () => activityLogs,
-  invalidateUserCache,
-  deleteFeatureEverywhere,
-  deleteProfileEverywhere,
-  setProfileStatus,
-  disconnectUserSockets: (uid: string) => io.in(`user:${uid}`).disconnectSockets(true),
-}));
+admin.get('/workspaces', ah(async (_req,res)=>{ const snap=await db.collection('workspaces').get(); const rows=await Promise.all(snap.docs.map(async(d:any)=>{const id=d.id; const [profiles,support]=await Promise.all([db.collection('botProfiles').where('userId','==',id).get(),db.collection('supportRequests').where('userId','==',id).get()]); return {id,...d.data(),profileCount:profiles.size,featureCount:Array.from(featuresStore.values()).filter(f=>f.userId===id).length,supportCount:support.size};})); res.json(rows); }));
+admin.patch('/workspaces/:id', ah(async (req,res)=>{ const ref=db.collection('workspaces').doc(req.params.id); const snap=await ref.get(); if(!snap.exists)return res.status(404).json({error:'Workspace not found'}); const patch:any={}; if(typeof req.body?.name==='string')patch.name=req.body.name.slice(0,48); if(typeof req.body?.active==='boolean')patch.active=req.body.active; await ref.update(patch); res.json({success:true}); }));
+admin.post('/workspaces/:id/reset', ah(async (req,res)=>{ const id=req.params.id; if(id==='master')return res.status(400).json({error:'The Master Admin workspace cannot be reset here.'}); const [profiles,support,logs]=await Promise.all([db.collection('botProfiles').where('userId','==',id).get(),db.collection('supportRequests').where('userId','==',id).get(),db.collection('activityLogs').where('userId','==',id).get()]); for(const d of profiles.docs){ await deleteProfileEverywhere(d.id); } for(const f of Array.from(featuresStore.values()).filter(x=>x.userId===id)){ await deleteFeatureEverywhere(f); } for(const d of support.docs) await db.collection('supportRequests').doc(d.id).delete(); for(const d of logs.docs) await db.collection('activityLogs').doc(d.id).delete(); await db.collection('workspaces').doc(id).update({lastResetAt:nowIso()}); recordActivity(req.user!.uid,req.user!.email,'Reset Workspace','admin',`Reset workspace ${id}`); res.json({success:true}); }));
 
 admin.get('/bots', (_req, res) => res.json(botManager.getAllActiveBots()));
 
@@ -1459,7 +1433,7 @@ app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => 
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body too large.' });
   console.error(`[API Error] ${req.method} ${req.path}:`, err?.message || err);
   if (res.headersSent) return;
-  res.status(500).json({ error: 'Internal server error. Check that the Firebase service account is configured.' });
+  res.status(500).json({ error: 'Internal server error. Check Railway Variables and the persistent data volume.' });
 });
 
 // ----------------------------------------------------------------------------
@@ -1513,17 +1487,8 @@ async function startServer() {
     console.log('[Server] Running in DEVELOPMENT mode.');
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    // A leftover build made with a different Firebase project would send logins to the wrong project
-    // ("incorrect aud claim"), so rebuild when the bundle does not contain the configured project id.
-    const builtForCurrentFirebase = () => {
-      try {
-        const projectId = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8')).projectId;
-        const assets = path.join(distPath, 'assets');
-        return !projectId || fs.readdirSync(assets).filter((f) => f.endsWith('.js')).some((f) => fs.readFileSync(path.join(assets, f), 'utf8').includes(projectId));
-      } catch { return true; }
-    };
-    if (!fs.existsSync(distPath) || !builtForCurrentFirebase()) {
-      console.log('[Server] Production "dist" folder missing or built for another Firebase project. Starting automatic build...');
+    if (!fs.existsSync(distPath)) {
+      console.log('[Server] Production "dist" folder missing. Starting automatic build...');
       try {
         execSync('npm run build', { stdio: 'inherit', cwd: __dirname });
         console.log('[Server] Build completed successfully.');
@@ -1549,8 +1514,8 @@ async function startServer() {
 const shutdown = (label: string) => () => {
   console.log(label);
   scheduler.stop();
-  botManager.shutdownAll(); // keeps Firestore status "running" so bots are recovered on next boot
-  // Give the availability stats a moment to reach Firestore, then exit regardless.
+  botManager.shutdownAll(); // keeps local store status "running" so bots are recovered on next boot
+  // Give the availability stats a moment to reach local store, then exit regardless.
   void Promise.race([stats.flush(), sleep(2500)]).finally(() => process.exit(0));
 };
 process.on('SIGINT', shutdown('Stopping all bot processes and exiting gracefully...'));

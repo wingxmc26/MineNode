@@ -72,17 +72,17 @@
 
 
 ## Server-enforced model (v1.1)
-All Firestore writes go through the MineNode server (Admin SDK); client rules are read-only and owner-scoped.
+All workspace data reads and writes go through the MineNode server-side persistent store. The browser never receives direct database credentials.
 
-- **Ownership**: every `/api/bots/:id/*` route and every Socket.IO `join:bot` checks that the caller owns the profile (or is admin). Start/restart load the profile from Firestore; the request body is never trusted.
+- **Ownership**: every `/api/bots/:id/*` route and every Socket.IO `join:bot` checks that the caller owns the profile (or is admin). Start/restart load the profile from the persistent store; the request body is never trusted.
 - **Secrets**: bot login passwords and `secret` feature settings are AES-256-GCM encrypted in `botSecrets/*` (server-only) and never returned to the browser.
 - **SSRF**: bot targets must resolve to public addresses (loopback, LAN, link-local and cloud-metadata ranges are rejected, including after DNS resolution).
 - **Feature sandbox**: worker thread + null-prototype VM context, code generation disabled, string-only bridge, per-callback timeouts, watchdog, chat rate limit. Regression tests live in `server/__tests__`.
-- **Admin safety**: the primary admin (verified `ADMIN_EMAIL`) cannot be demoted, suspended or deleted; admins cannot demote/suspend/delete themselves; suspension disables the Firebase account, revokes sessions and stops running bots.
+- **Admin safety**: the Master Admin is authenticated using `MASTER_ADMIN_CODE`; workspace access is scoped by the server-side access-code identity, and revoked or disabled codes are rejected on subsequent requests.
 - **Rate limits** on API, bot start/stop, chat, movement and uploads.
 
 ## Additions: dashboard release
-- `botStats` and `supportRequests` collections are server-only (client rules deny all access).
+- `botStats` and `supportRequests` are server-only workspace records.
 - Discord webhook URLs are validated against a fixed host allow-list (discord.com, discordapp.com, canary/ptb), stored AES-256-GCM encrypted in `botSecrets`, never returned by the API and never logged. Outgoing messages set `allowed_mentions.parse = []`. Test messages are rate limited (6/min per user).
 - `POST /api/bots/bulk`, `/api/profiles/:id/duplicate`, `/api/bots/:id/stats` and `/api/fleet/stats` enforce ownership; bulk actions only touch the caller's own bots.
 - Admin settings (announcement, maintenance, support email) are validated by a strict sanitizer; wrong types are rejected instead of ignored.

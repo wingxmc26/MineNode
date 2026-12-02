@@ -35,7 +35,7 @@ export function DocumentationPage() {
         <a href="#auth" className="text-neutral-300 hover:text-emerald-400">2. Minecraft Authentication</a>
         <a href="#control-panel" className="text-neutral-300 hover:text-emerald-400">3. Control Panel Usage</a>
         <a href="#features" className="text-neutral-300 hover:text-emerald-400">4. Custom Features (ZIP)</a>
-        <a href="#firebase" className="text-neutral-300 hover:text-emerald-400">5. Firebase & Security Rules</a>
+        <a href="#access-codes" className="text-neutral-300 hover:text-emerald-400">5. Access Codes & Workspaces</a>
         <a href="#env-vars" className="text-neutral-300 hover:text-emerald-400">6. Environment Variables</a>
         <a href="#render" className="text-neutral-300 hover:text-emerald-400">7. Render Deployment</a>
         <a href="#vps" className="text-neutral-300 hover:text-emerald-400">8. VPS Migration</a>
@@ -140,39 +140,12 @@ api.events.on('playerJoined', function(player) {
         </div>
       </section>
 
-      {/* Section 5: Firebase */}
-      <section id="firebase" className="space-y-4">
-        <h2 className="text-xl font-bold text-white">5. Firebase Configuration & Security Rules</h2>
-        <p className="text-sm leading-relaxed">
-          MineNode utilizes Firebase Firestore for profile storage and Firebase Authentication for secure operator login.
-        </p>
-
-        <div className="bg-[#0b0c0e] border border-neutral-800 rounded-xl p-4 font-mono text-xs overflow-x-auto text-neutral-300">
-          <div className="text-neutral-500 mb-2">// firestore.rules excerpt</div>
-{`rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    // All writes go through the MineNode server (Admin SDK). The browser may only
-    // read its own documents. Everything else is denied by default.
-    function isSignedIn() { return request.auth != null; }
-    function isAdmin() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
-
-    match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
-      allow write: if false;
-    }
-    match /botProfiles/{id} {
-      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow write: if false;
-    }
-    match /botSecrets/{id} { allow read, write: if false; } // encrypted credentials, server only
-  }
-}`}
-        </div>
+      {/* Section 5: Access codes and workspace storage */}
+      <section id="access-codes" className="space-y-4">
+        <h2 className="text-xl font-bold text-white">5. Access Codes & Workspace Isolation</h2>
+        <p className="text-sm leading-relaxed text-neutral-300">MineNode does not use website accounts or Firebase. Set ACCESS_CODES as a comma-separated list in Railway Variables. Each code receives a separate workspace. MASTER_ADMIN_CODE opens the private Master Admin dashboard.</p>
+        <pre className="overflow-x-auto rounded-xl border border-neutral-800 bg-[#0b0c0e] p-4 text-xs text-emerald-300">{`ACCESS_CODES=CODE_ONE,CODE_TWO\nMASTER_ADMIN_CODE=YOUR_MASTER_CODE\nSESSION_SECRET=YOUR_LONG_RANDOM_SECRET\nWORKSPACE_ID_SECRET=YOUR_LONG_RANDOM_WORKSPACE_SECRET\nSECRETS_KEY=YOUR_LONG_RANDOM_ENCRYPTION_KEY\nDATA_DIR=/data`}</pre>
+        <p className="text-sm text-neutral-400">Mount a Railway Volume at /data. The server stores workspace data and uploaded feature packages there. Microsoft authentication is only used for Minecraft bot accounts.</p>
       </section>
 
       {/* Section 6: Environment Variables */}
@@ -181,16 +154,12 @@ service cloud.firestore {
         <div className="bg-[#0b0c0e] border border-neutral-800 rounded-xl p-4 font-mono text-xs overflow-x-auto text-neutral-300">
 {`PORT=3000
 NODE_ENV=production
-ADMIN_EMAIL=wingxmc26@gmail.com
-FIREBASE_SERVICE_ACCOUNT_KEY='{...}'   # required in production
-SECRETS_KEY=<long random string>        # encrypts bot passwords at rest
-DEFAULT_BOT_LIMIT=3
-DEFAULT_FEATURE_LIMIT=5
-
-# Firebase Public Configuration
-VITE_FIREBASE_API_KEY=AIzaSyD-CPX3R-MmTE9_qJn3hzgd6XVckHy_BRw
-VITE_FIREBASE_AUTH_DOMAIN=minenode-a6937.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=minenode-a6937`}
+ACCESS_CODES=CODE_ONE,CODE_TWO
+MASTER_ADMIN_CODE=YOUR_MASTER_CODE
+SESSION_SECRET=YOUR_LONG_RANDOM_SESSION_SECRET
+WORKSPACE_ID_SECRET=YOUR_LONG_RANDOM_WORKSPACE_SECRET
+SECRETS_KEY=YOUR_LONG_RANDOM_ENCRYPTION_KEY
+DATA_DIR=/data`}
         </div>
       </section>
 

@@ -4,25 +4,19 @@ import crypto from 'node:crypto';
  * AES-256-GCM encryption for credentials stored server-side (bot login
  * passwords, secret feature settings). Key material, in order of preference:
  *   1. SECRETS_KEY env var (recommended)
- *   2. the Firebase service-account private key
+ *   2. SESSION_SECRET deployment fallback
  *   3. a weak, project-derived fallback (a warning is printed once)
  */
 let warned = false;
 
 function keyMaterial(): string {
   if (process.env.SECRETS_KEY) return process.env.SECRETS_KEY;
-  try {
-    const sa = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-    if (sa) {
-      const parsed = JSON.parse(sa);
-      if (parsed.private_key) return parsed.private_key;
-    }
-  } catch { /* ignore */ }
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
   if (!warned) {
     warned = true;
     console.warn('[Secrets] SECRETS_KEY is not set; using a weak derived key. Set SECRETS_KEY to a long random string.');
   }
-  return `minenode-fallback:${process.env.VITE_FIREBASE_PROJECT_ID || 'local'}`;
+  return `minenode-fallback:${'local-development-only'}`;
 }
 
 function key(): Buffer {

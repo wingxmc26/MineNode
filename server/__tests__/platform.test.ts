@@ -421,8 +421,8 @@ test('settings patches are validated; public view hides nothing sensitive', () =
   const view = publicSettingsView({ ...base, announcementEnabled: false, announcementMessage: 'x', maintenanceMode: true });
   assert.equal(view.announcement, null);
   assert.equal(view.maintenance.enabled, true);
-  assert.deepEqual(Object.keys(view).sort(), ['allowPublicSubmissions', 'allowRegistrations', 'announcement', 'maintenance', 'supportEmail']);
-  assert.equal(globalSettings.supportEmail, (process.env.SUPPORT_EMAIL || process.env.ADMIN_EMAIL || 'wingxmc26@gmail.com').trim());
+  assert.deepEqual(Object.keys(view).sort(), ['allowPublicSubmissions', 'announcement', 'maintenance', 'supportEmail']);
+  assert.equal(globalSettings.supportEmail, (process.env.SUPPORT_EMAIL || '').trim());
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -449,10 +449,10 @@ test('profile sanitizer handles schedule, alert settings and the write-only webh
   assert.equal(sneaky.ok && 'hasDiscordWebhook' in sneaky.value.data, false); // server-owned flag cannot be set by clients
 });
 
-test('listed administrators need a verified email', async () => {
-  const { isListedAdmin } = await import('../admins.ts');
-  assert.equal(isListedAdmin('argongemini06@gmail.com', true), true);
-  assert.equal(isListedAdmin('JakirTeach323@gmail.com', true), true);
-  assert.equal(isListedAdmin('argongemini06@gmail.com', false), false);
+test('email-based administrator allowlists are disabled', async () => {
+  const { isListedAdmin } = await import('../authMiddleware.ts');
+  assert.equal(isListedAdmin('operator@example.com', true), false);
+  assert.equal(isListedAdmin('admin@example.com', true), false);
+  assert.equal(isListedAdmin('operator@example.com', false), false);
   assert.equal(isListedAdmin('someone@else.com', true), false);
 });

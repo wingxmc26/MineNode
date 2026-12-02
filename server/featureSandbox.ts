@@ -4,7 +4,7 @@ import type { FeatureManifest } from '../src/types.js';
 export { FeatureRuntime } from './featureRuntime.ts';
 export type { SandboxedFeatureInstance } from './featureRuntime.ts';
 
-export const MAX_CODE_BYTES = 50_000; // matches the previous Firestore rule limit
+export const MAX_CODE_BYTES = 50_000; // matches the previous feature package size limit
 const MAX_ZIP_ENTRIES = 50;
 const MAX_MANIFEST_BYTES = 16_000;
 

@@ -34,7 +34,7 @@ export function FeaturesPage({ setCurrentTab }: FeaturesPageProps) {
   // But we might still want to trigger initial loading state if needed.
   useEffect(() => {
     if (features.length === 0) {
-      // Small delay to allow Firestore to sync
+      // Small delay to allow server store to persist
       const t = setTimeout(() => setLoading(false), 800);
       return () => clearTimeout(t);
     } else {

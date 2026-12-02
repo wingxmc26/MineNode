@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronsUpDown, LifeBuoy, LogOut, Puzzle, Search, Server, ShieldCheck, Terminal } from 'lucide-react';
+import { BookOpen, Globe, ChevronsUpDown, LifeBuoy, LogOut, Puzzle, Search, Server, ShieldCheck, Terminal } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useBot } from '../../context/BotContext.js';
 import { useUI } from '../../context/UIContext.js';
@@ -132,6 +132,7 @@ export function AppShell({ currentTab, setCurrentTab, children }: Props) {
   }, [setPaletteOpen]);
 
   const items: NavItem[] = [
+    { id: 'landing', label: 'Website', icon: Globe },
     { id: 'dashboard', label: 'Bots', icon: Server },
     { id: 'control-panel', label: 'Console', icon: Terminal, badge: activeBotsCount || undefined },
     { id: 'features', label: 'Features', icon: Puzzle },

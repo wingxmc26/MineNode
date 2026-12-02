@@ -6,9 +6,9 @@ import { useToast } from '../../context/ToastContext.js';
 import type { AdminSettings } from '../../types.js';
 
 const BLANK: AdminSettings = {
-  defaultBotLimit: 3, defaultFeatureLimit: 5, maxTotalBots: 200, allowPublicSubmissions: true, allowRegistrations: true,
+  defaultBotLimit: 999, defaultFeatureLimit: 999, maxTotalBots: 200, allowPublicSubmissions: true,
   announcementEnabled: false, announcementLevel: 'info', announcementMessage: '', maintenanceMode: false, maintenanceMessage: '',
-  supportEmail: 'wingxmc26@gmail.com',
+  supportEmail: '',
 };
 
 const LEVEL_STYLE = {
@@ -129,7 +129,7 @@ export function PlatformSettings() {
         </label>
       </Block>
 
-      <Block icon={<UserPlus className="h-4 w-4" />} title="Limits and access" hint="New accounts get the default limits. Change one user's limits under Users.">
+      <Block icon={<UserPlus className="h-4 w-4" />} title="Limits and access" hint="Workspace defaults and platform-wide limits. Access codes are managed in Railway Variables.">
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="field">
             <span className="field-label">Default bot limit</span>
@@ -144,14 +144,13 @@ export function PlatformSettings() {
             <input className="input tabular-nums" type="number" min={1} max={100000} value={form.maxTotalBots} onChange={(e) => set('maxTotalBots', e.target.valueAsNumber as number)} />
           </label>
         </div>
-        <Switch checked={form.allowRegistrations} onChange={(v) => set('allowRegistrations', v)} label="Allow new registrations" description="Turn this off to close sign-up while keeping existing accounts working." />
         <Switch checked={form.allowPublicSubmissions} onChange={(v) => set('allowPublicSubmissions', v)} label="Allow public feature submissions" description="Users can send features for review before they appear in the public directory." />
       </Block>
 
       <Block icon={<Mail className="h-4 w-4" />} title="Support contact" hint="Shown to users in the support window and used for the “Prefer email?” link.">
         <label className="field max-w-md">
           <span className="field-label">Support email</span>
-          <input className="input" type="email" value={form.supportEmail} onChange={(e) => set('supportEmail', e.target.value)} placeholder="wingxmc26@gmail.com" autoComplete="off" />
+          <input className="input" type="email" value={form.supportEmail} onChange={(e) => set('supportEmail', e.target.value)} placeholder="Optional support email" autoComplete="off" />
         </label>
       </Block>
 

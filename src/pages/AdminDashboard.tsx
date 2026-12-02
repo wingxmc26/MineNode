@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Ban, Bot, Cpu, FileText, Inbox, Layers, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, Trash2, Users, Sliders } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
 import { useToast } from '../context/ToastContext.js';
-import { AdminUsersPanel } from '../components/AdminUsersPanel.js';
+import { WorkspacesPanel } from '../components/admin/WorkspacesPanel.js';
 import { ActivityLogPanel } from '../components/admin/ActivityLogPanel.js';
 import { PlatformSettings } from '../components/admin/PlatformSettings.js';
 import { SupportInbox } from '../components/admin/SupportInbox.js';
@@ -104,7 +104,7 @@ export function AdminDashboard() {
 
   const tabs: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'overview', label: 'Overview', icon: Layers },
-    { id: 'users', label: 'Users', icon: Users },
+    { id: 'users', label: 'Workspaces', icon: Users },
     { id: 'support', label: 'Support', icon: Inbox, badge: openRequests || undefined },
     { id: 'bots', label: 'Running bots', icon: Bot },
     { id: 'features', label: 'Feature review', icon: ShieldCheck, badge: pending || undefined },
@@ -118,7 +118,7 @@ export function AdminDashboard() {
       <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-[28px]">Administration</h1>
-          <p className="mt-1 text-sm text-ink-2">Signed in as {account?.email}. Permissions are checked on the server for every action.</p>
+          <p className="mt-1 text-sm text-ink-2">Master workspace. All access-code workspaces are managed here.</p>
         </div>
         <button type="button" className="btn btn-secondary" onClick={() => void load()}><RotateCw className="h-4 w-4" /> Refresh</button>
       </header>
@@ -185,7 +185,7 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {tab === 'users' && <AdminUsersPanel />}
+      {tab === 'users' && <WorkspacesPanel />}
 
       {tab === 'support' && <SupportInbox onChanged={load} />}
 
@@ -290,7 +290,7 @@ export function AdminDashboard() {
           <section className="panel max-w-3xl p-5">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><Activity className="h-4 w-4 text-ink-3" /> How access is protected</h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-2">
-              Every admin action needs a signed-in session that the server checks against the user directory each time. The primary administrator (the verified ADMIN_EMAIL address) cannot be demoted, suspended or deleted. Other administrators are managed under Users.
+              Every administrative action requires the server-verified Master Admin session. Workspace access is managed with Railway access-code variables and the Workspaces panel.
             </p>
           </section>
         </div>

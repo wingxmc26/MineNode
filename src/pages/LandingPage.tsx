@@ -43,7 +43,7 @@ export function LandingPage({ setCurrentTab }: LandingPageProps) {
 
           <div className="flex flex-wrap items-center gap-4">
             <button
-              onClick={() => setCurrentTab(currentUser ? 'dashboard' : 'register')}
+              onClick={() => setCurrentTab(currentUser ? 'dashboard' : 'login')}
               className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-neutral-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer shadow-sm"
             >
               <span>{currentUser ? 'Open Bot Dashboard' : 'Deploy Your First Bot'}</span>

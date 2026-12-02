@@ -28,7 +28,7 @@ export function Banners() {
     if (announcement) { try { sessionStorage.setItem(keyFor(announcement.message), '1'); } catch { /* private mode */ } }
   };
 
-  const unverified = !!account && account.emailVerified === false;
+  const unverified = false;
 
   return (
     <div className="space-y-2 empty:hidden">
