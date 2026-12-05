@@ -8,7 +8,7 @@
   "server": {
     "ip": "peacedream.mcsh.gg",
     "port": 25565,
-    "version": "26.3",
+    "version": "1.21",
     "try-creative": false
   },
   "position": {
