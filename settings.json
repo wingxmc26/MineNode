@@ -1,14 +1,14 @@
 {
   "name": "AFK Bot",
   "bot-account": {
-    "username": "noOne",
+    "username": "Its_me_Roni",
     "password": "",
     "type": "offline"
   },
   "server": {
     "ip": "peacedream.mcsh.gg",
     "port": 25565,
-    "version": "1.21",
+    "version": "1.20.1",
     "try-creative": false
   },
   "position": {
