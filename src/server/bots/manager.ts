@@ -121,7 +121,7 @@ function startAfk(rt: Runtime) {
         await bot.look(bot.entity.yaw + (Math.random()-.5)*2.2, (Math.random()-.5)*.5, true);
       } else if (cfg.blockBreaking && choice === 4 && cfg.blockName) {
         const block = bot.findBlock({ matching: (b: any) => b?.name === cfg.blockName, maxDistance: 3 });
-        if (block && bot.can digBlock(block)) await bot.dig(block, true);
+        if (block && bot.canDigBlock(block)) await bot.dig(block, true);
       }
     } catch (err) { log(rt, "warn", `AFK action skipped: ${err instanceof Error ? err.message : String(err)}`); }
     finally { rt.busy = false; }

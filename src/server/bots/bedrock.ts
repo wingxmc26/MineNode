@@ -8,7 +8,7 @@ export function createBedrockBot(config: BotConfig) {
   return createClient({
     host: config.host, port: config.port, username: config.username,
     offline: config.auth !== "microsoft",
-    version: config.version || undefined,
+    version: (config.version || undefined) as any,
     profilesFolder: process.env.BEDROCK_PROFILES_DIR || "./data/bedrock-profiles"
   });
 }
